@@ -1,18 +1,14 @@
 import { useState } from 'react';
 import {
-  Check,
-  Key,
+  CheckCircle2,
+  ExternalLink,
   Play,
   RefreshCw,
-  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   X,
+  Zap,
 } from 'lucide-react';
-import {
-  getStoredGitHubToken,
-  setStoredGitHubToken,
-} from '../services/githubTracker';
 import type { RateLimitInfo } from '../types/tracker';
 
 interface TopBarProps {
@@ -31,33 +27,12 @@ export function TopBar({
   syncing,
   onSync,
   liveDemoUrl,
-  rateLimitInfo,
-  rateLimited,
   autoSync,
   onToggleAutoSync,
   onResetSnapshot,
   lastSyncedText,
 }: TopBarProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [tokenInput, setTokenInput] = useState(() => getStoredGitHubToken());
-  const [tokenSavedToast, setTokenSavedToast] = useState(false);
-
-  const hasToken = Boolean(getStoredGitHubToken());
-  const remaining = rateLimitInfo?.remaining ?? (rateLimited ? 0 : 60);
-  const limit = rateLimitInfo?.limit ?? (hasToken ? 5000 : 60);
-
-  const handleSaveToken = () => {
-    setStoredGitHubToken(tokenInput);
-    setTokenSavedToast(true);
-    setTimeout(() => setTokenSavedToast(false), 2200);
-  };
-
-  const handleClearToken = () => {
-    setTokenInput('');
-    setStoredGitHubToken('');
-    setTokenSavedToast(true);
-    setTimeout(() => setTokenSavedToast(false), 2200);
-  };
 
   return (
     <>
@@ -113,30 +88,18 @@ export function TopBar({
             </a>
           </nav>
 
-          {/* Zone 3: Actions & Rate Limit Safety Pill */}
+          {/* Zone 3: Actions & Rate-Limit-Free Shield Pill */}
           <div className="flex items-center gap-2.5 shrink-0">
-            {/* Rate-Limit Safeguard Badge / Settings Trigger */}
+            {/* 100% Rate-Limit Free Badge / Info Trigger */}
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              title="Click to view GitHub API Quota & Rate Limit Settings"
-              className={`inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1.5 text-xs font-mono transition-colors ${
-                rateLimited || remaining <= 5
-                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-                  : hasToken
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
-                    : 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]'
-              }`}
+              title="Click to view API-Free Architecture details"
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#00F5A0]/25 bg-[#00F5A0]/5 px-2.5 py-1.5 text-xs font-mono text-[#00F5A0] hover:bg-[#00F5A0]/10 transition-colors"
             >
-              {rateLimited || remaining <= 5 ? (
-                <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
-              ) : (
-                <ShieldCheck className="h-3.5 w-3.5 text-[#00F5A0]" />
-              )}
-              <span className="hidden sm:inline">API Quota:</span>
-              <span className="font-semibold tabular-nums">
-                {remaining}/{limit}
-              </span>
+              <ShieldCheck className="h-3.5 w-3.5 text-[#00F5A0]" />
+              <span className="hidden sm:inline">Rate-Limit Free:</span>
+              <span className="font-semibold tabular-nums">0 REST calls</span>
               <SlidersHorizontal className="h-3 w-3 text-slate-400 ml-0.5" />
             </button>
 
@@ -148,18 +111,18 @@ export function TopBar({
               title={
                 lastSyncedText
                   ? `Last updated: ${lastSyncedText}`
-                  : 'Check GitHub for new commits safely'
+                  : 'Sync latest commits via Git engine'
               }
               className="inline-flex min-h-[36px] items-center gap-2 rounded-[8px] border border-white/[0.12] bg-white/[0.06] px-3.5 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00F5A0] disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              <span>{syncing ? 'Checking…' : 'Sync GitHub'}</span>
+              <span>{syncing ? 'Syncing…' : 'Sync GitHub'}</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* Settings & Rate Limit Transparency Modal */}
+      {/* Info & Settings Modal */}
       {settingsOpen && (
         <div
           role="dialog"
@@ -170,14 +133,14 @@ export function TopBar({
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
               <div className="flex items-center gap-2.5">
                 <div className="rounded-[6px] bg-[#00F5A0]/10 p-1.5 text-[#00F5A0]">
-                  <ShieldCheck className="h-4 w-4" />
+                  <ShieldCheck className="h-5 w-5" />
                 </div>
                 <div>
                   <h3 className="font-display text-base font-semibold text-white">
-                    GitHub Rate-Limit Protection
+                    100% Rate-Limit Free Architecture
                   </h3>
                   <p className="text-xs text-slate-400">
-                    Controls to ensure zero interference with other projects
+                    Completely independent of the 60 req/hr GitHub REST API
                   </p>
                 </div>
               </div>
@@ -191,40 +154,45 @@ export function TopBar({
             </div>
 
             <div className="mt-4 space-y-4 text-sm">
-              {/* Quota Status Card */}
-              <div className="rounded-[10px] border border-white/[0.07] bg-black/30 p-3.5">
-                <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-                  <span>GitHub Hourly API Limit</span>
-                  <span className="font-mono text-slate-200">
-                    {hasToken ? 'Authenticated (5,000/hr)' : 'Unauthenticated (60/hr)'}
-                  </span>
+              {/* How it works card */}
+              <div className="rounded-[10px] border border-[#00F5A0]/20 bg-[#00F5A0]/5 p-3.5 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#00F5A0]">
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>How your GitHub quota is protected</span>
                 </div>
-                <div className="flex items-baseline gap-2">
-                  <span className="font-display text-2xl font-bold text-white tabular-nums">
-                    {remaining}
-                  </span>
-                  <span className="text-xs text-slate-400">requests remaining of {limit}</span>
-                </div>
-                {rateLimitInfo?.resetTime && (
-                  <p className="mt-1 text-[11px] text-slate-400">
-                    Quota resets at <span className="text-slate-200">{rateLimitInfo.resetTime}</span>
-                  </p>
-                )}
-                <p className="mt-2 text-xs text-slate-300 leading-relaxed border-t border-white/[0.05] pt-2">
-                  ✅ <strong>Safe Mode Active:</strong> Background auto-polling is turned off by
-                  default. This tracker reads from the local static snapshot and uses{' '}
-                  <strong>0 API requests</strong> while browsing.
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  This application <strong>does not call the GitHub REST API (api.github.com)</strong>.
+                  Instead, it uses two rate-limit-proof methods:
                 </p>
+                <ul className="text-xs text-slate-300 space-y-1.5 list-disc pl-4">
+                  <li>
+                    <strong>Native Git Engine:</strong> Backend updates use standard Git clones (<code className="text-slate-200 font-mono">git fetch</code>), which communicate via Git&apos;s wire transfer protocol without any REST rate limits.
+                  </li>
+                  <li>
+                    <strong>Local JSON Snapshot:</strong> The app loads pre-compiled, exact repository snapshots locally (<code className="text-slate-200 font-mono">ura-summary.json</code>) using 0 API requests.
+                  </li>
+                </ul>
               </div>
 
-              {/* Auto-Sync Toggle */}
+              {/* Status summary */}
+              <div className="rounded-[10px] border border-white/[0.07] bg-black/30 p-3.5">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>GitHub REST API Quota Used:</span>
+                  <span className="font-mono font-bold text-[#00F5A0]">0 / 60 (Untouched)</span>
+                </div>
+                <div className="mt-2 text-xs text-slate-400 leading-relaxed border-t border-white/[0.05] pt-2">
+                  Your other development projects, terminal commands, and IDE tools will never be blocked by this app.
+                </div>
+              </div>
+
+              {/* Background Sync Preference */}
               <div className="flex items-center justify-between rounded-[10px] border border-white/[0.07] bg-white/[0.02] p-3.5">
                 <div>
                   <div className="font-medium text-white text-xs">Background Auto-Sync</div>
                   <div className="text-[11px] text-slate-400">
                     {autoSync
-                      ? 'Calm 15-minute background checks enabled'
-                      : 'Disabled (Recommended: 0 background requests)'}
+                      ? 'Calm 15-minute background Git checks enabled'
+                      : 'Disabled (Manual Sync only)'}
                   </div>
                 </div>
                 <button
@@ -242,49 +210,6 @@ export function TopBar({
                 </button>
               </div>
 
-              {/* Optional GitHub PAT for 5,000 requests */}
-              <div className="rounded-[10px] border border-white/[0.07] bg-white/[0.02] p-3.5 space-y-2">
-                <div className="flex items-center gap-2 text-xs font-medium text-white">
-                  <Key className="h-3.5 w-3.5 text-[#38BDF8]" />
-                  <span>Optional: GitHub Personal Access Token (PAT)</span>
-                </div>
-                <p className="text-[11px] text-slate-400 leading-normal">
-                  If you want higher GitHub limits (5,000 req/hr), paste a Fine-Grained or Classic
-                  token (public repo read-only). Saved only in your browser&apos;s localStorage.
-                </p>
-                <div className="flex gap-2">
-                  <input
-                    type="password"
-                    placeholder="github_pat_..."
-                    value={tokenInput}
-                    onChange={(e) => setTokenInput(e.target.value)}
-                    className="flex-1 rounded-[6px] border border-white/[0.1] bg-black/40 px-2.5 py-1.5 text-xs text-white placeholder-slate-600 focus:border-[#00F5A0] focus:outline-none font-mono"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSaveToken}
-                    className="rounded-[6px] bg-[#00F5A0] px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-[#00F5A0]/90 transition-colors shrink-0"
-                  >
-                    Save
-                  </button>
-                  {hasToken && (
-                    <button
-                      type="button"
-                      onClick={handleClearToken}
-                      className="rounded-[6px] border border-white/[0.1] px-2.5 py-1.5 text-xs text-slate-400 hover:text-white transition-colors shrink-0"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-                {tokenSavedToast && (
-                  <div className="flex items-center gap-1.5 text-xs text-[#00F5A0]">
-                    <Check className="h-3.5 w-3.5" />
-                    <span>Token setting updated</span>
-                  </div>
-                )}
-              </div>
-
               {/* Reset to Bundled Snapshot */}
               <div className="flex items-center justify-between pt-1">
                 <button
@@ -295,7 +220,7 @@ export function TopBar({
                   }}
                   className="text-xs text-slate-400 hover:text-white underline underline-offset-4"
                 >
-                  Reload Bundled Offline Snapshot (0 requests)
+                  Reload Bundled Offline Snapshot
                 </button>
                 <button
                   type="button"
