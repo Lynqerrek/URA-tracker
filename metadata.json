@@ -1,0 +1,6 @@
+{
+  "name": "URA: Unauthorized Rooftop Access",
+  "description": "Development completeness and GitHub commit tracker combining URA-Unauthorized-Rooftop-Access and gratest.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
