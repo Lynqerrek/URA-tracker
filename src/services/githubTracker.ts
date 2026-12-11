@@ -64,6 +64,16 @@ function classifyCommitModule(message: string, knownModuleIds: string[]): string
   return knownModuleIds[0] ?? 'core';
 }
 
+let backendConfirmed = false;
+let lastGratestEtag: string | null = null;
+let lastUraFetchedAtMs = 0;
+const URA_BROWSER_REFRESH_MS = 10 * 60 * 1000;
+
+type BackendFetchResult =
+  | { status: 'ok'; data: TrackerApiResponse }
+  | { status: 'no-backend' }
+  | { status: 'error'; message: string };
+
 async function fetchJsonSafe<T>(url: string): Promise<T | null> {
   try {
     const res = await fetch(url, { cache: 'no-store' });
@@ -73,6 +83,41 @@ async function fetchJsonSafe<T>(url: string): Promise<T | null> {
     return (await res.json()) as T;
   } catch {
     return null;
+  }
+}
+
+async function fetchBackendSummary(apiUrl: string): Promise<BackendFetchResult> {
+  try {
+    const res = await fetch(apiUrl, { cache: 'no-store' });
+    const ct = res.headers.get('content-type') || '';
+
+    if (res.ok && ct.includes('application/json')) {
+      const json = (await res.json()) as TrackerApiResponse;
+      if (json && json.totals) {
+        backendConfirmed = true;
+        return { status: 'ok', data: json };
+      }
+    }
+
+    // Static hosting / GitHub Pages returns 404 or 200 index.html SPA fallback for /api/*
+    if (res.status === 404 || (res.ok && ct.includes('text/html'))) {
+      return { status: 'no-backend' };
+    }
+
+    let message = `Backend sync error (${res.status})`;
+    if (ct.includes('application/json')) {
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody?.error) message = errBody.error;
+      } catch {
+        // ignore parse error
+      }
+    }
+    return { status: 'error', message };
+  } catch {
+    return backendConfirmed
+      ? { status: 'error', message: 'Reconnecting to sync server…' }
+      : { status: 'no-backend' };
   }
 }
 
@@ -112,40 +157,153 @@ async function fetchRepoCommitsBrowser(repo: string): Promise<GhCommit[]> {
 }
 
 /**
- * Pure browser fallback for GitHub Pages when Sync GitHub is pressed without a Node server.
- * Fetches commits & trees directly via CORS-enabled api.github.com and preserves historical snapshots.
+ * Pure browser fallback for static hosting (e.g. GitHub Pages) when no Node server is present.
+ * Uses conditional ETag requests on gratest so idle 15s polls cost 0 GitHub rate-limit quota,
+ * and reuses archived URA data when already present in the snapshot.
  */
 async function refreshDirectlyInBrowser(
   existingStatic: TrackerApiResponse | null,
 ): Promise<TrackerApiResponse> {
-  const [uraMeta, gratestMeta] = await Promise.all([
-    fetch(`https://api.github.com/repos/${OWNER}/${URA_REPO}`, { cache: 'no-store' }).then((r) =>
-      r.json(),
-    ) as Promise<GhRepo>,
-    fetch(`https://api.github.com/repos/${OWNER}/${GRATEST_REPO}`, { cache: 'no-store' }).then((r) =>
-      r.json(),
-    ) as Promise<GhRepo>,
+  // Conditional check on gratest page 1 first (304 Not Modified is free against GitHub rate limit)
+  const checkHeaders: Record<string, string> = {};
+  if (lastGratestEtag && existingStatic) {
+    checkHeaders['If-None-Match'] = lastGratestEtag;
+  }
+
+  const headCheckRes = await fetch(
+    `https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/commits?per_page=100&page=1`,
+    { cache: 'no-store', headers: checkHeaders },
+  );
+
+  if (headCheckRes.status === 304 && existingStatic) {
+    return { ...existingStatic, fetchedAt: new Date().toISOString() };
+  }
+
+  if (!headCheckRes.ok) {
+    throw new Error(`GitHub API returned ${headCheckRes.status} for ${GRATEST_REPO}`);
+  }
+
+  const newEtag = headCheckRes.headers.get('etag');
+  if (newEtag) {
+    lastGratestEtag = newEtag;
+  }
+
+  const gratestPage1 = (await headCheckRes.json()) as GhCommit[];
+  const latestGratestSha = gratestPage1[0]?.sha;
+  const existingGratestSha = existingStatic?.commits.find((c) => c.repo === 'gratest')?.sha;
+
+  if (
+    existingStatic &&
+    latestGratestSha &&
+    existingGratestSha === latestGratestSha &&
+    existingStatic.totals.totalLinesOfCode > 0
+  ) {
+    return { ...existingStatic, fetchedAt: new Date().toISOString() };
+  }
+
+  // Fetch remaining gratest commit pages if >= 100 commits
+  const gratestCommits: GhCommit[] = [...gratestPage1];
+  if (gratestPage1.length === 100) {
+    for (let page = 2; page <= 15; page += 1) {
+      const res = await fetch(
+        `https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/commits?per_page=100&page=${page}`,
+        { cache: 'no-store' },
+      );
+      if (!res.ok) throw new Error(`GitHub API returned ${res.status} for ${GRATEST_REPO}`);
+      const batch = (await res.json()) as GhCommit[];
+      gratestCommits.push(...batch);
+      if (batch.length < 100) break;
+    }
+  }
+
+  const now = Date.now();
+  const hasCachedUra =
+    Boolean(existingStatic?.repos.ura.commitCount) &&
+    existingStatic!.commits.some((c) => c.repo === 'ura');
+  const shouldFetchUra = !hasCachedUra || now - lastUraFetchedAtMs > URA_BROWSER_REFRESH_MS;
+
+  const [gratestMeta, gratestLangs] = await Promise.all([
+    fetch(`https://api.github.com/repos/${OWNER}/${GRATEST_REPO}`, { cache: 'no-store' }).then(
+      (r) => {
+        if (!r.ok) throw new Error(`GitHub API returned ${r.status} for ${GRATEST_REPO}`);
+        return r.json() as Promise<GhRepo>;
+      },
+    ),
+    fetch(`https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/languages`, {
+      cache: 'no-store',
+    }).then((r) => {
+      if (!r.ok) throw new Error(`GitHub API returned ${r.status} for ${GRATEST_REPO}`);
+      return r.json() as Promise<Record<string, number>>;
+    }),
   ]);
 
-  const [uraCommits, gratestCommits, gratestTree, uraTree, gratestLangs, uraLangs] =
-    await Promise.all([
+  const gratestTreeRes = await fetch(
+    `https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/git/trees/${gratestMeta.default_branch}?recursive=1`,
+    { cache: 'no-store' },
+  );
+  if (!gratestTreeRes.ok) {
+    throw new Error(`GitHub API returned ${gratestTreeRes.status} for ${GRATEST_REPO}`);
+  }
+  const gratestTree = (await gratestTreeRes.json()) as GhTree;
+
+  let uraMeta: GhRepo;
+  let uraCommits: GhCommit[];
+  let uraTree: GhTree | null = null;
+  let uraLangs: Record<string, number>;
+
+  if (shouldFetchUra) {
+    const [uMeta, uCommits, uLangs] = await Promise.all([
+      fetch(`https://api.github.com/repos/${OWNER}/${URA_REPO}`, { cache: 'no-store' }).then(
+        (r) => {
+          if (!r.ok) throw new Error(`GitHub API returned ${r.status} for ${URA_REPO}`);
+          return r.json() as Promise<GhRepo>;
+        },
+      ),
       fetchRepoCommitsBrowser(URA_REPO),
-      fetchRepoCommitsBrowser(GRATEST_REPO),
-      fetch(
-        `https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/git/trees/${gratestMeta.default_branch}?recursive=1`,
-        { cache: 'no-store' },
-      ).then((r) => r.json()) as Promise<GhTree>,
-      fetch(
-        `https://api.github.com/repos/${OWNER}/${URA_REPO}/git/trees/${uraMeta.default_branch}?recursive=1`,
-        { cache: 'no-store' },
-      ).then((r) => r.json()) as Promise<GhTree>,
-      fetch(`https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/languages`, {
-        cache: 'no-store',
-      }).then((r) => r.json()) as Promise<Record<string, number>>,
       fetch(`https://api.github.com/repos/${OWNER}/${URA_REPO}/languages`, {
         cache: 'no-store',
-      }).then((r) => r.json()) as Promise<Record<string, number>>,
+      }).then((r) => {
+        if (!r.ok) throw new Error(`GitHub API returned ${r.status} for ${URA_REPO}`);
+        return r.json() as Promise<Record<string, number>>;
+      }),
     ]);
+
+    const uTreeRes = await fetch(
+      `https://api.github.com/repos/${OWNER}/${URA_REPO}/git/trees/${uMeta.default_branch}?recursive=1`,
+      { cache: 'no-store' },
+    );
+    if (!uTreeRes.ok) {
+      throw new Error(`GitHub API returned ${uTreeRes.status} for ${URA_REPO}`);
+    }
+
+    uraMeta = uMeta;
+    uraCommits = uCommits;
+    uraTree = (await uTreeRes.json()) as GhTree;
+    uraLangs = uLangs;
+    lastUraFetchedAtMs = now;
+  } else {
+    const prevUra = existingStatic!.repos.ura;
+    uraMeta = {
+      name: prevUra.name,
+      full_name: prevUra.fullName,
+      html_url: prevUra.htmlUrl,
+      description: prevUra.description,
+      default_branch: prevUra.defaultBranch,
+      created_at: prevUra.createdAt,
+      pushed_at: prevUra.pushedAt,
+    };
+    uraCommits = existingStatic!.commits
+      .filter((c) => c.repo === 'ura')
+      .map((c) => ({
+        sha: c.sha,
+        html_url: c.htmlUrl,
+        commit: {
+          message: c.message,
+          author: { name: c.authorName, date: c.dateIso },
+        },
+      }));
+    uraLangs = { TypeScript: prevUra.typescriptBytes };
+  }
 
   // Estimate bytes-per-line ratio from existing static snapshot if present (~37.1 bytes/line)
   const existingBytes = existingStatic?.totals.latestTypescriptBytes ?? 1295290;
@@ -153,9 +311,17 @@ async function refreshDirectlyInBrowser(
   const bytesPerLine = existingLoc > 0 ? existingBytes / existingLoc : 37.0;
 
   const uraSizeMap = new Map<string, number>();
-  for (const item of uraTree.tree ?? []) {
-    if (item.type === 'blob' && isSourceCodeFile(item.path)) {
-      uraSizeMap.set(item.path, item.size ?? 0);
+  if (uraTree) {
+    for (const item of uraTree.tree ?? []) {
+      if (item.type === 'blob' && isSourceCodeFile(item.path)) {
+        uraSizeMap.set(item.path, item.size ?? 0);
+      }
+    }
+  } else if (existingStatic) {
+    for (const f of existingStatic.files) {
+      if (!f.addedInGratest) {
+        uraSizeMap.set(f.path, f.modifiedSinceUra ? -1 : f.size);
+      }
     }
   }
 
@@ -286,7 +452,8 @@ async function refreshDirectlyInBrowser(
     };
   }
 
-  const uraLangTotal = Object.values(uraLangs).reduce((s, n) => s + n, 0);
+  const uraLangTotal = existingStatic?.repos.ura.totalCodeBytes ??
+    Object.values(uraLangs).reduce((s, n) => s + n, 0);
   const gratestLangTotal = Object.values(gratestLangs).reduce((s, n) => s + n, 0);
 
   return {
@@ -312,7 +479,7 @@ async function refreshDirectlyInBrowser(
         createdAt: uraMeta.created_at,
         pushedAt: uraMeta.pushed_at,
         commitCount: uraCommits.length,
-        fileCount: uraSizeMap.size,
+        fileCount: existingStatic?.repos.ura.fileCount ?? uraSizeMap.size,
         linesOfCode: uraLoc,
         linesAdded: uraAdded,
         linesDeleted: uraDeleted,
@@ -367,9 +534,22 @@ export async function loadTrackerData(
   const apiUrl = forceRefresh
     ? './api/github/ura-summary?refresh=1'
     : './api/github/ura-summary';
-  const serverData = await fetchJsonSafe<TrackerApiResponse>(apiUrl);
-  if (serverData && serverData.totals) {
-    return serverData;
+
+  let backendResult = await fetchBackendSummary(apiUrl);
+  if (backendResult.status === 'ok') {
+    return backendResult.data;
+  }
+
+  // Retry once briefly if the backend was previously confirmed (e.g. during a dev server restart)
+  if (backendResult.status === 'error') {
+    await new Promise((r) => setTimeout(r, 600));
+    backendResult = await fetchBackendSummary(apiUrl);
+    if (backendResult.status === 'ok') {
+      return backendResult.data;
+    }
+    if (backendResult.status === 'error') {
+      throw new Error(backendResult.message);
+    }
   }
 
   // 2. Static GitHub Pages environment:
@@ -380,7 +560,7 @@ export async function loadTrackerData(
     }
   }
 
-  // 3. Direct browser-side GitHub API refresh (for Sync GitHub on GitHub Pages)
+  // 3. Direct browser-side GitHub API refresh (for static hosting without Express)
   const fallbackStatic =
     currentData ?? (await fetchJsonSafe<TrackerApiResponse>('./data/ura-summary.json'));
   return refreshDirectlyInBrowser(fallbackStatic);
