@@ -7,7 +7,8 @@ import { TopBar } from './components/TopBar';
 import { loadTrackerData } from './services/githubTracker';
 import type { ModuleGroup, TrackerApiResponse } from './types/tracker';
 
-const AUTO_SYNC_INTERVAL_MS = 15_000;
+const AUTO_SYNC_STORAGE_KEY = 'ura_auto_sync';
+const CALM_AUTO_SYNC_MS = 15 * 60 * 1000; // 15 minutes if user explicitly enables auto-sync
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', {
@@ -24,12 +25,19 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [selectedModule, setSelectedModule] = useState<string | null>(null);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
+  const [autoSync, setAutoSync] = useState(() => {
+    try {
+      return localStorage.getItem(AUTO_SYNC_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   const dataRef = useRef<TrackerApiResponse | null>(null);
   dataRef.current = data;
   const inFlightSyncRef = useRef<Promise<void> | null>(null);
 
-  const fetchSummary = useCallback(async (forceRefresh = true) => {
+  const fetchSummary = useCallback(async (forceRefresh = false) => {
     if (inFlightSyncRef.current) {
       return inFlightSyncRef.current;
     }
@@ -44,13 +52,13 @@ export default function App() {
         dataRef.current = payload;
         setData(payload);
       } catch {
-        if (!dataRef.current && forceRefresh) {
+        if (!dataRef.current) {
           try {
             const fallbackPayload = await loadTrackerData(false, null);
             dataRef.current = fallbackPayload;
             setData(fallbackPayload);
           } catch {
-            // Keep silent; next 15s interval or manual Sync will retry
+            // Keep silent; local snapshot fallback
           }
         }
       } finally {
@@ -64,15 +72,44 @@ export default function App() {
     return run;
   }, []);
 
+  // On mount: load cached snapshot safely with ZERO GitHub API requests
   useEffect(() => {
-    void fetchSummary(true);
+    void fetchSummary(false);
+  }, [fetchSummary]);
+
+  // Optional calm background sync: only runs if user explicitly toggled it ON
+  useEffect(() => {
+    if (!autoSync) return;
 
     const intervalId = window.setInterval(() => {
-      void fetchSummary(true);
-    }, AUTO_SYNC_INTERVAL_MS);
+      void fetchSummary(false);
+    }, CALM_AUTO_SYNC_MS);
 
     return () => window.clearInterval(intervalId);
-  }, [fetchSummary]);
+  }, [autoSync, fetchSummary]);
+
+  const handleToggleAutoSync = () => {
+    setAutoSync((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(AUTO_SYNC_STORAGE_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const handleResetSnapshot = useCallback(async () => {
+    try {
+      setLoading(true);
+      const payload = await loadTrackerData(false, null);
+      dataRef.current = payload;
+      setData(payload);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   const activeView = useMemo(() => {
     if (!data) return null;
@@ -124,9 +161,29 @@ export default function App() {
         syncing={syncing}
         onSync={() => fetchSummary(true)}
         liveDemoUrl={data?.liveDemoUrl ?? 'https://lynqerrek.github.io/gratest/'}
+        rateLimitInfo={data?.rateLimitInfo}
+        rateLimited={data?.rateLimited}
+        autoSync={autoSync}
+        onToggleAutoSync={handleToggleAutoSync}
+        onResetSnapshot={handleResetSnapshot}
+        lastSyncedText={data?.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString() : undefined}
       />
 
       <main className="mx-auto w-full max-w-[1640px] space-y-5 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        {data?.rateLimited && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+            <div className="flex items-center gap-2.5">
+              <span className="text-base">🛡️</span>
+              <span>
+                <strong>GitHub Rate Limit Safe Mode:</strong> Operating cleanly from local snapshot. Your GitHub quota for other projects is fully protected.
+              </span>
+            </div>
+            <div className="text-[11px] text-amber-300/80">
+              {data.errorMessage ?? '0 API calls used while browsing'}
+            </div>
+          </div>
+        )}
+
         {loading ? (
           <div className="space-y-5">
             <div className="h-[440px] animate-pulse rounded-[14px] border border-white/[0.06] bg-[#0D1017]" />

@@ -66,6 +66,14 @@ export interface RepoFileEntry {
   modifiedSinceUra: boolean;
 }
 
+export interface RateLimitInfo {
+  remaining: number;
+  limit: number;
+  resetTime?: string;
+  isTokenConfigured?: boolean;
+  statusText?: string;
+}
+
 export interface TrackerApiResponse {
   gameName: string;
   liveDemoUrl: string;
@@ -73,6 +81,7 @@ export interface TrackerApiResponse {
   fromCache: boolean;
   rateLimited: boolean;
   errorMessage?: string;
+  rateLimitInfo?: RateLimitInfo;
   targets: {
     targetCommits: number; // 1000 commits = 100%
     targetLoc: number; // 1000000 LOC = 100% (same ratio as 1000 commits)

@@ -1,6 +1,7 @@
 import type {
   CommitItem,
   ModuleGroup,
+  RateLimitInfo,
   RepoFileEntry,
   TrackerApiResponse,
 } from '../types/tracker';
@@ -24,8 +25,87 @@ const COLOR_PALETTE = [
   '#FB7185',
 ];
 
-function isSourceCodeFile(filePath: string): boolean {
-  return /\.(ts|tsx|js|jsx|css|html|glsl|wgsl|cs|cpp|c|h|py|rs)$/i.test(filePath);
+const TOKEN_STORAGE_KEY = 'ura_github_token';
+const CACHE_STORAGE_KEY = 'ura_cached_summary';
+const CACHE_TIMESTAMP_KEY = 'ura_cached_at';
+const CLIENT_CACHE_TTL_MS = 15 * 60 * 1000; // 15 mins cache in browser localStorage
+const MIN_CLIENT_SYNC_INTERVAL_MS = 30 * 1000; // 30s minimum cooldown between manual syncs
+
+export function getStoredGitHubToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY)?.trim() ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredGitHubToken(token: string | null): void {
+  try {
+    if (!token || !token.trim()) {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    } else {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token.trim());
+    }
+  } catch {
+    // ignore storage quota issues
+  }
+}
+
+let cachedRateLimitInfo: RateLimitInfo | null = null;
+let lastSuccessfulFetchAtMs = 0;
+let backendConfirmed = false;
+
+export function getCachedRateLimitInfo(): RateLimitInfo | null {
+  return cachedRateLimitInfo;
+}
+
+function updateRateLimitFromResponse(res: Response): RateLimitInfo | null {
+  const rem = res.headers.get('x-ratelimit-remaining');
+  const lim = res.headers.get('x-ratelimit-limit');
+  const rst = res.headers.get('x-ratelimit-reset');
+  const hasToken = Boolean(getStoredGitHubToken());
+
+  if (rem !== null && lim !== null) {
+    const remaining = Number(rem);
+    const limit = Number(lim);
+    const resetDate = rst ? new Date(Number(rst) * 1000) : undefined;
+    const resetTime = resetDate
+      ? resetDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : undefined;
+
+    const info: RateLimitInfo = {
+      remaining,
+      limit,
+      resetTime,
+      isTokenConfigured: hasToken,
+      statusText: `${remaining}/${limit} requests left (resets ${resetTime ?? 'soon'})`,
+    };
+    cachedRateLimitInfo = info;
+    return info;
+  }
+  return cachedRateLimitInfo;
+}
+
+function isRateLimitExhausted(): boolean {
+  if (
+    cachedRateLimitInfo &&
+    cachedRateLimitInfo.remaining <= 3 &&
+    !cachedRateLimitInfo.isTokenConfigured
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function getGitHubHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github.v3+json',
+  };
+  const token = getStoredGitHubToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
 }
 
 function inferModuleIdFromPath(filePath: string): string {
@@ -63,11 +143,6 @@ function classifyCommitModule(message: string, knownModuleIds: string[]): string
   if (knownModuleIds.includes('game')) return 'game';
   return knownModuleIds[0] ?? 'core';
 }
-
-let backendConfirmed = false;
-let lastGratestEtag: string | null = null;
-let lastUraFetchedAtMs = 0;
-const URA_BROWSER_REFRESH_MS = 10 * 60 * 1000;
 
 type BackendFetchResult =
   | { status: 'ok'; data: TrackerApiResponse }
@@ -121,447 +196,279 @@ async function fetchBackendSummary(apiUrl: string): Promise<BackendFetchResult> 
   }
 }
 
-interface GhRepo {
-  name: string;
-  full_name: string;
-  html_url: string;
-  description: string | null;
-  default_branch: string;
-  created_at: string;
-  pushed_at: string;
-}
-
 interface GhCommit {
   sha: string;
   html_url: string;
   commit: { message: string; author: { name: string; date: string } };
 }
 
-interface GhTree {
-  tree?: Array<{ path: string; type: string; size?: number }>;
-}
-
-async function fetchRepoCommitsBrowser(repo: string): Promise<GhCommit[]> {
-  const all: GhCommit[] = [];
-  for (let page = 1; page <= 15; page += 1) {
-    const res = await fetch(
-      `https://api.github.com/repos/${OWNER}/${repo}/commits?per_page=100&page=${page}`,
-      { cache: 'no-store' },
-    );
-    if (!res.ok) throw new Error(`GitHub API returned ${res.status} for ${repo}`);
-    const batch = (await res.json()) as GhCommit[];
-    all.push(...batch);
-    if (batch.length < 100) break;
-  }
-  return all;
-}
-
-/**
- * Pure browser fallback for static hosting (e.g. GitHub Pages) when no Node server is present.
- * Uses conditional ETag requests on gratest so idle 15s polls cost 0 GitHub rate-limit quota,
- * and reuses archived URA data when already present in the snapshot.
- */
-async function refreshDirectlyInBrowser(
-  existingStatic: TrackerApiResponse | null,
-): Promise<TrackerApiResponse> {
-  // Conditional check on gratest page 1 first (304 Not Modified is free against GitHub rate limit)
-  const checkHeaders: Record<string, string> = {};
-  if (lastGratestEtag && existingStatic) {
-    checkHeaders['If-None-Match'] = lastGratestEtag;
+function mergeGratestCommits(
+  base: TrackerApiResponse,
+  newRawCommits: GhCommit[],
+  rateInfo: RateLimitInfo | null,
+): TrackerApiResponse {
+  const existingCommitsMap = new Map<string, CommitItem>();
+  for (const c of base.commits) {
+    existingCommitsMap.set(c.sha, c);
   }
 
-  const headCheckRes = await fetch(
-    `https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/commits?per_page=100&page=1`,
-    { cache: 'no-store', headers: checkHeaders },
-  );
+  const moduleIds = base.modules.map((m) => m.id);
 
-  if (headCheckRes.status === 304 && existingStatic) {
-    return { ...existingStatic, fetchedAt: new Date().toISOString() };
-  }
-
-  if (!headCheckRes.ok) {
-    throw new Error(`GitHub API returned ${headCheckRes.status} for ${GRATEST_REPO}`);
-  }
-
-  const newEtag = headCheckRes.headers.get('etag');
-  if (newEtag) {
-    lastGratestEtag = newEtag;
-  }
-
-  const gratestPage1 = (await headCheckRes.json()) as GhCommit[];
-  const latestGratestSha = gratestPage1[0]?.sha;
-  const existingGratestSha = existingStatic?.commits.find((c) => c.repo === 'gratest')?.sha;
-
-  if (
-    existingStatic &&
-    latestGratestSha &&
-    existingGratestSha === latestGratestSha &&
-    existingStatic.totals.totalLinesOfCode > 0
-  ) {
-    return { ...existingStatic, fetchedAt: new Date().toISOString() };
-  }
-
-  // Fetch remaining gratest commit pages if >= 100 commits
-  const gratestCommits: GhCommit[] = [...gratestPage1];
-  if (gratestPage1.length === 100) {
-    for (let page = 2; page <= 15; page += 1) {
-      const res = await fetch(
-        `https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/commits?per_page=100&page=${page}`,
-        { cache: 'no-store' },
-      );
-      if (!res.ok) throw new Error(`GitHub API returned ${res.status} for ${GRATEST_REPO}`);
-      const batch = (await res.json()) as GhCommit[];
-      gratestCommits.push(...batch);
-      if (batch.length < 100) break;
-    }
-  }
-
-  const now = Date.now();
-  const hasCachedUra =
-    Boolean(existingStatic?.repos.ura.commitCount) &&
-    existingStatic!.commits.some((c) => c.repo === 'ura');
-  const shouldFetchUra = !hasCachedUra || now - lastUraFetchedAtMs > URA_BROWSER_REFRESH_MS;
-
-  const [gratestMeta, gratestLangs] = await Promise.all([
-    fetch(`https://api.github.com/repos/${OWNER}/${GRATEST_REPO}`, { cache: 'no-store' }).then(
-      (r) => {
-        if (!r.ok) throw new Error(`GitHub API returned ${r.status} for ${GRATEST_REPO}`);
-        return r.json() as Promise<GhRepo>;
-      },
-    ),
-    fetch(`https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/languages`, {
-      cache: 'no-store',
-    }).then((r) => {
-      if (!r.ok) throw new Error(`GitHub API returned ${r.status} for ${GRATEST_REPO}`);
-      return r.json() as Promise<Record<string, number>>;
-    }),
-  ]);
-
-  const gratestTreeRes = await fetch(
-    `https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/git/trees/${gratestMeta.default_branch}?recursive=1`,
-    { cache: 'no-store' },
-  );
-  if (!gratestTreeRes.ok) {
-    throw new Error(`GitHub API returned ${gratestTreeRes.status} for ${GRATEST_REPO}`);
-  }
-  const gratestTree = (await gratestTreeRes.json()) as GhTree;
-
-  let uraMeta: GhRepo;
-  let uraCommits: GhCommit[];
-  let uraTree: GhTree | null = null;
-  let uraLangs: Record<string, number>;
-
-  if (shouldFetchUra) {
-    const [uMeta, uCommits, uLangs] = await Promise.all([
-      fetch(`https://api.github.com/repos/${OWNER}/${URA_REPO}`, { cache: 'no-store' }).then(
-        (r) => {
-          if (!r.ok) throw new Error(`GitHub API returned ${r.status} for ${URA_REPO}`);
-          return r.json() as Promise<GhRepo>;
-        },
-      ),
-      fetchRepoCommitsBrowser(URA_REPO),
-      fetch(`https://api.github.com/repos/${OWNER}/${URA_REPO}/languages`, {
-        cache: 'no-store',
-      }).then((r) => {
-        if (!r.ok) throw new Error(`GitHub API returned ${r.status} for ${URA_REPO}`);
-        return r.json() as Promise<Record<string, number>>;
-      }),
-    ]);
-
-    const uTreeRes = await fetch(
-      `https://api.github.com/repos/${OWNER}/${URA_REPO}/git/trees/${uMeta.default_branch}?recursive=1`,
-      { cache: 'no-store' },
-    );
-    if (!uTreeRes.ok) {
-      throw new Error(`GitHub API returned ${uTreeRes.status} for ${URA_REPO}`);
-    }
-
-    uraMeta = uMeta;
-    uraCommits = uCommits;
-    uraTree = (await uTreeRes.json()) as GhTree;
-    uraLangs = uLangs;
-    lastUraFetchedAtMs = now;
-  } else {
-    const prevUra = existingStatic!.repos.ura;
-    uraMeta = {
-      name: prevUra.name,
-      full_name: prevUra.fullName,
-      html_url: prevUra.htmlUrl,
-      description: prevUra.description,
-      default_branch: prevUra.defaultBranch,
-      created_at: prevUra.createdAt,
-      pushed_at: prevUra.pushedAt,
-    };
-    uraCommits = existingStatic!.commits
-      .filter((c) => c.repo === 'ura')
-      .map((c) => ({
-        sha: c.sha,
-        html_url: c.htmlUrl,
-        commit: {
-          message: c.message,
-          author: { name: c.authorName, date: c.dateIso },
-        },
-      }));
-    uraLangs = { TypeScript: prevUra.typescriptBytes };
-  }
-
-  // Estimate bytes-per-line ratio from existing static snapshot if present (~37.1 bytes/line)
-  const existingBytes = existingStatic?.totals.latestTypescriptBytes ?? 1295290;
-  const existingLoc = existingStatic?.totals.totalLinesOfCode ?? 34971;
-  const bytesPerLine = existingLoc > 0 ? existingBytes / existingLoc : 37.0;
-
-  const uraSizeMap = new Map<string, number>();
-  if (uraTree) {
-    for (const item of uraTree.tree ?? []) {
-      if (item.type === 'blob' && isSourceCodeFile(item.path)) {
-        uraSizeMap.set(item.path, item.size ?? 0);
-      }
-    }
-  } else if (existingStatic) {
-    for (const f of existingStatic.files) {
-      if (!f.addedInGratest) {
-        uraSizeMap.set(f.path, f.modifiedSinceUra ? -1 : f.size);
-      }
-    }
-  }
-
-  const gratestBlobs = (gratestTree.tree ?? []).filter(
-    (item) => item.type === 'blob' && isSourceCodeFile(item.path),
-  );
-
-  // Use exact static file LOC when byte size matches, otherwise derive via calibrated bytesPerLine
-  const existingFileLoc = new Map<string, { size: number; loc: number }>();
-  for (const f of existingStatic?.files ?? []) {
-    existingFileLoc.set(f.path, { size: f.size, loc: f.linesOfCode });
-  }
-
-  const moduleStats = new Map<string, { loc: number; fileCount: number }>();
-  const files: RepoFileEntry[] = gratestBlobs.map((b) => {
-    const size = b.size ?? 0;
-    const prev = existingFileLoc.get(b.path);
-    const linesOfCode =
-      prev && prev.size === size ? prev.loc : Math.max(1, Math.round(size / bytesPerLine));
-    const moduleId = inferModuleIdFromPath(b.path);
-    const stat = moduleStats.get(moduleId) ?? { loc: 0, fileCount: 0 };
-    stat.loc += linesOfCode;
-    stat.fileCount += 1;
-    moduleStats.set(moduleId, stat);
-
-    const uraSize = uraSizeMap.get(b.path);
-    return {
-      path: b.path,
-      size,
-      linesOfCode,
-      repo: 'gratest',
-      moduleId,
-      addedInGratest: uraSize === undefined,
-      modifiedSinceUra: uraSize !== undefined && uraSize !== size,
-    };
-  });
-
-  const sortedModuleIds = Array.from(moduleStats.entries())
-    .sort((a, b) => b[1].loc - a[1].loc)
-    .map(([id]) => id);
-
-  const combinedRaw = [
-    ...gratestCommits.map((c) => ({ repo: 'gratest' as const, repoName: gratestMeta.name, c })),
-    ...uraCommits.map((c) => ({ repo: 'ura' as const, repoName: uraMeta.name, c })),
-  ];
-
-  const commitCountsByModule = new Map<string, number>();
-  const activeDaySet = new Set<string>();
-
-  const existingCommitStats = new Map<string, { additions: number; deletions: number }>();
-  for (const prev of existingStatic?.commits ?? []) {
-    existingCommitStats.set(prev.sha, {
-      additions: prev.additions ?? 0,
-      deletions: prev.deletions ?? 0,
-    });
-  }
-
-  const commits: CommitItem[] = combinedRaw
-    .map(({ repo, repoName, c }) => {
-      const headline = c.commit.message.split('\n')[0]?.trim() || 'Update';
-      const dateIso = c.commit.author.date;
+  for (const raw of newRawCommits) {
+    if (!existingCommitsMap.has(raw.sha)) {
+      const headline = raw.commit.message.split('\n')[0]?.trim() || 'Update';
+      const dateIso = raw.commit.author.date;
       const dateKey = dateIso.slice(0, 10);
-      const moduleId = classifyCommitModule(c.commit.message, sortedModuleIds);
-      const prevStat = existingCommitStats.get(c.sha);
-      activeDaySet.add(dateKey);
-      commitCountsByModule.set(moduleId, (commitCountsByModule.get(moduleId) ?? 0) + 1);
-      return {
-        sha: c.sha,
-        shortSha: c.sha.slice(0, 7),
-        repo,
-        repoName,
-        message: c.commit.message,
+      const moduleId = classifyCommitModule(raw.commit.message, moduleIds);
+
+      existingCommitsMap.set(raw.sha, {
+        sha: raw.sha,
+        shortSha: raw.sha.slice(0, 7),
+        repo: 'gratest',
+        repoName: 'gratest',
+        message: raw.commit.message,
         headline,
-        authorName: c.commit.author.name,
+        authorName: raw.commit.author.name,
         dateIso,
         dateKey,
-        htmlUrl: c.html_url,
+        htmlUrl: raw.html_url,
         moduleId,
-        additions: prevStat?.additions ?? 0,
-        deletions: prevStat?.deletions ?? 0,
-      };
-    })
-    .sort((a, b) => b.dateIso.localeCompare(a.dateIso));
-
-  const totalLinesOfCode = files.reduce((s, f) => s + f.linesOfCode, 0);
-  const modules: ModuleGroup[] = sortedModuleIds.map((id, idx) => {
-    const st = moduleStats.get(id)!;
-    return {
-      id,
-      label: formatModuleLabel(id),
-      colorHex: COLOR_PALETTE[idx % COLOR_PALETTE.length],
-      linesOfCode: st.loc,
-      fileCount: st.fileCount,
-      commitCount: commitCountsByModule.get(id) ?? 0,
-      sharePercent: totalLinesOfCode > 0 ? (st.loc / totalLinesOfCode) * 100 : 0,
-    };
-  });
-
-  const uraLoc = existingStatic?.repos.ura.linesOfCode ?? 27694;
-  const uraAdded =
-    existingStatic?.repos.ura.linesAdded ??
-    commits.filter((c) => c.repo === 'ura').reduce((s, c) => s + c.additions, 0);
-  const uraDeleted =
-    existingStatic?.repos.ura.linesDeleted ??
-    commits.filter((c) => c.repo === 'ura').reduce((s, c) => s + c.deletions, 0);
-  const gratestAdded =
-    existingStatic?.repos.gratest.linesAdded ??
-    commits.filter((c) => c.repo === 'gratest').reduce((s, c) => s + c.additions, 0);
-  const gratestDeleted =
-    existingStatic?.repos.gratest.linesDeleted ??
-    commits.filter((c) => c.repo === 'gratest').reduce((s, c) => s + c.deletions, 0);
-
-  const totalLinesAdded = uraAdded + gratestAdded;
-  const totalLinesDeleted = uraDeleted + gratestDeleted;
-
-  const dailySnapshots = { ...(existingStatic?.dailySnapshots ?? {}) };
-  const latestKey = commits[0]?.dateKey;
-  if (latestKey) {
-    dailySnapshots[latestKey] = {
-      dateKey: latestKey,
-      cumulativeCommits: commits.length,
-      linesOfCode: totalLinesOfCode,
-      linesAdded: totalLinesAdded,
-      linesDeleted: totalLinesDeleted,
-      codeFileCount: files.length,
-      repoUsed: 'gratest',
-      modules,
-    };
+        additions: 0,
+        deletions: 0,
+      });
+    }
   }
 
-  const uraLangTotal = existingStatic?.repos.ura.totalCodeBytes ??
-    Object.values(uraLangs).reduce((s, n) => s + n, 0);
-  const gratestLangTotal = Object.values(gratestLangs).reduce((s, n) => s + n, 0);
+  const allCommits = Array.from(existingCommitsMap.values()).sort((a, b) =>
+    b.dateIso.localeCompare(a.dateIso),
+  );
+
+  const gratestCommits = allCommits.filter((c) => c.repo === 'gratest');
 
   return {
-    gameName: 'URA: Unauthorized Rooftop Access',
-    liveDemoUrl: existingStatic?.liveDemoUrl ?? 'https://lynqerrek.github.io/gratest/',
+    ...base,
     fetchedAt: new Date().toISOString(),
     fromCache: false,
     rateLimited: false,
-    targets: {
-      targetCommits: TARGET_COMMITS,
-      targetLoc: TARGET_LOC,
-      locPerCommitRatio: LOC_PER_COMMIT_RATIO,
-    },
+    rateLimitInfo: rateInfo ?? base.rateLimitInfo,
     repos: {
-      ura: {
-        key: 'ura',
-        owner: OWNER,
-        name: uraMeta.name,
-        fullName: uraMeta.full_name,
-        htmlUrl: uraMeta.html_url,
-        description: uraMeta.description,
-        defaultBranch: uraMeta.default_branch,
-        createdAt: uraMeta.created_at,
-        pushedAt: uraMeta.pushed_at,
-        commitCount: uraCommits.length,
-        fileCount: existingStatic?.repos.ura.fileCount ?? uraSizeMap.size,
-        linesOfCode: uraLoc,
-        linesAdded: uraAdded,
-        linesDeleted: uraDeleted,
-        typescriptBytes: uraLangs.TypeScript ?? 0,
-        totalCodeBytes: uraLangTotal,
-      },
+      ...base.repos,
       gratest: {
-        key: 'gratest',
-        owner: OWNER,
-        name: gratestMeta.name,
-        fullName: gratestMeta.full_name,
-        htmlUrl: gratestMeta.html_url,
-        description: gratestMeta.description,
-        defaultBranch: gratestMeta.default_branch,
-        createdAt: gratestMeta.created_at,
-        pushedAt: gratestMeta.pushed_at,
+        ...base.repos.gratest,
         commitCount: gratestCommits.length,
-        fileCount: files.length,
-        linesOfCode: totalLinesOfCode,
-        linesAdded: gratestAdded,
-        linesDeleted: gratestDeleted,
-        typescriptBytes: gratestLangs.TypeScript ?? 0,
-        totalCodeBytes: gratestLangTotal,
+        pushedAt: gratestCommits[0]?.dateIso ?? base.repos.gratest.pushedAt,
       },
     },
     totals: {
-      combinedCommits: commits.length,
-      activeDays: activeDaySet.size,
-      latestCodeFiles: files.length,
-      totalLinesOfCode,
-      totalLinesAdded,
-      totalLinesDeleted,
-      uraLinesOfCode: uraLoc,
-      locGrowth: totalLinesOfCode - uraLoc,
-      newFilesInGratest: files.filter((f) => f.addedInGratest).length,
-      latestTypescriptBytes: gratestLangs.TypeScript ?? 0,
-      firstCommitDate: commits[commits.length - 1]?.dateIso ?? uraMeta.created_at,
-      latestCommitDate: commits[0]?.dateIso ?? gratestMeta.pushed_at,
+      ...base.totals,
+      combinedCommits: allCommits.length,
+      latestCommitDate: allCommits[0]?.dateIso ?? base.totals.latestCommitDate,
     },
-    modules,
-    dailySnapshots,
-    commits,
-    files,
+    commits: allCommits,
   };
 }
 
+/**
+ * Ultra-conservative browser check:
+ * Uses EXACTLY ONE lightweight request to gratest commits (per_page=1).
+ * Never touches URA (which is frozen and complete).
+ * Halts immediately if rate limit is dangerously low.
+ */
+async function refreshDirectlyInBrowserSafe(
+  baseSnapshot: TrackerApiResponse,
+): Promise<TrackerApiResponse> {
+  const headers = getGitHubHeaders();
+
+  let headRes: Response;
+  try {
+    headRes = await fetch(
+      `https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/commits?per_page=1`,
+      { cache: 'no-store', headers },
+    );
+  } catch (err) {
+    return {
+      ...baseSnapshot,
+      fromCache: true,
+      errorMessage: 'Network error contacting GitHub. Operating safely from local snapshot.',
+      rateLimitInfo: cachedRateLimitInfo ?? undefined,
+    };
+  }
+
+  const rateInfo = updateRateLimitFromResponse(headRes);
+
+  if (headRes.status === 403) {
+    return {
+      ...baseSnapshot,
+      fromCache: true,
+      rateLimited: true,
+      errorMessage: `GitHub API rate limit reached (${rateInfo?.remaining ?? 0}/${rateInfo?.limit ?? 60}). Safe mode active — your other projects are protected.`,
+      rateLimitInfo: rateInfo ?? undefined,
+    };
+  }
+
+  if (!headRes.ok) {
+    return {
+      ...baseSnapshot,
+      fromCache: true,
+      errorMessage: `GitHub responded with status ${headRes.status}. Using local snapshot.`,
+      rateLimitInfo: rateInfo ?? undefined,
+    };
+  }
+
+  const latestCommits = (await headRes.json()) as GhCommit[];
+  const latestSha = latestCommits[0]?.sha;
+  const currentGratestSha = baseSnapshot.commits.find((c) => c.repo === 'gratest')?.sha;
+
+  // If latest commit SHA matches what we already have, 0 new commits!
+  // No other requests are needed!
+  if (latestSha && latestSha === currentGratestSha) {
+    return {
+      ...baseSnapshot,
+      fetchedAt: new Date().toISOString(),
+      fromCache: false,
+      rateLimited: false,
+      rateLimitInfo: rateInfo ?? undefined,
+    };
+  }
+
+  // If there are new commits, fetch only the first page (max 30 commits)
+  if (latestSha && latestSha !== currentGratestSha) {
+    try {
+      const pageRes = await fetch(
+        `https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/commits?per_page=30&page=1`,
+        { cache: 'no-store', headers },
+      );
+      updateRateLimitFromResponse(pageRes);
+      if (pageRes.ok) {
+        const batch = (await pageRes.json()) as GhCommit[];
+        return mergeGratestCommits(baseSnapshot, batch, rateInfo);
+      }
+    } catch {
+      // fallback to base
+    }
+  }
+
+  return {
+    ...baseSnapshot,
+    fetchedAt: new Date().toISOString(),
+    fromCache: false,
+    rateLimited: false,
+    rateLimitInfo: rateInfo ?? undefined,
+  };
+}
+
+/**
+ * Loads tracker data safely without exhausting GitHub API limits.
+ * Default behavior:
+ * - forceRefresh = false: Loads local static snapshot (0 GitHub API calls).
+ * - forceRefresh = true: Syncs via backend or single lightweight safe query with rate-limit guards.
+ */
 export async function loadTrackerData(
   forceRefresh: boolean,
   currentData: TrackerApiResponse | null,
 ): Promise<TrackerApiResponse> {
-  // 1. Try local Express backend when running in dev / Node server environment
+  const now = Date.now();
+
+  // 1. If not forcing a refresh, load from cache or local snapshot (0 GitHub calls)
+  if (!forceRefresh) {
+    if (currentData && currentData.totals) {
+      return {
+        ...currentData,
+        rateLimitInfo: cachedRateLimitInfo ?? currentData.rateLimitInfo,
+      };
+    }
+
+    // Check localStorage cache
+    try {
+      const storedJson = localStorage.getItem(CACHE_STORAGE_KEY);
+      const storedAt = Number(localStorage.getItem(CACHE_TIMESTAMP_KEY) ?? 0);
+      if (storedJson && now - storedAt < CLIENT_CACHE_TTL_MS) {
+        const parsed = JSON.parse(storedJson) as TrackerApiResponse;
+        if (parsed?.totals) {
+          return {
+            ...parsed,
+            fromCache: true,
+            rateLimitInfo: cachedRateLimitInfo ?? parsed.rateLimitInfo,
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    // Load bundled static snapshot
+    const staticSnapshot = await fetchJsonSafe<TrackerApiResponse>('./data/ura-summary.json');
+    if (staticSnapshot && staticSnapshot.totals) {
+      try {
+        localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(staticSnapshot));
+        localStorage.setItem(CACHE_TIMESTAMP_KEY, String(now));
+      } catch {
+        // ignore
+      }
+      return {
+        ...staticSnapshot,
+        fromCache: true,
+        rateLimitInfo: cachedRateLimitInfo ?? {
+          remaining: 60,
+          limit: 60,
+          statusText: 'Local snapshot mode (0 API requests used)',
+        },
+      };
+    }
+  }
+
+  // 2. Cooldown check: prevent rapid-fire clicking "Sync"
+  if (forceRefresh && now - lastSuccessfulFetchAtMs < MIN_CLIENT_SYNC_INTERVAL_MS && currentData) {
+    return {
+      ...currentData,
+      fromCache: true,
+      rateLimitInfo: cachedRateLimitInfo ?? currentData.rateLimitInfo,
+    };
+  }
+
+  // 3. Try server backend endpoint if present (Express server uses local git clone, 0 GitHub REST quota)
   const apiUrl = forceRefresh
     ? './api/github/ura-summary?refresh=1'
     : './api/github/ura-summary';
 
-  let backendResult = await fetchBackendSummary(apiUrl);
+  const backendResult = await fetchBackendSummary(apiUrl);
   if (backendResult.status === 'ok') {
+    lastSuccessfulFetchAtMs = now;
+    try {
+      localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(backendResult.data));
+      localStorage.setItem(CACHE_TIMESTAMP_KEY, String(now));
+    } catch {
+      // ignore
+    }
     return backendResult.data;
   }
 
-  // Retry once briefly if the backend was previously confirmed (e.g. during a dev server restart)
-  if (backendResult.status === 'error') {
-    await new Promise((r) => setTimeout(r, 600));
-    backendResult = await fetchBackendSummary(apiUrl);
-    if (backendResult.status === 'ok') {
-      return backendResult.data;
-    }
-    if (backendResult.status === 'error') {
-      throw new Error(backendResult.message);
-    }
-  }
-
-  // 2. Static GitHub Pages environment:
-  if (!forceRefresh) {
-    const staticSnapshot = await fetchJsonSafe<TrackerApiResponse>('./data/ura-summary.json');
-    if (staticSnapshot && staticSnapshot.totals) {
-      return staticSnapshot;
-    }
-  }
-
-  // 3. Direct browser-side GitHub API refresh (for static hosting without Express)
-  const fallbackStatic =
+  // 4. Rate-limit safe fallback for static/client-only environment
+  const baseSnapshot =
     currentData ?? (await fetchJsonSafe<TrackerApiResponse>('./data/ura-summary.json'));
-  return refreshDirectlyInBrowser(fallbackStatic);
+  if (!baseSnapshot) {
+    throw new Error('Could not load base repository data');
+  }
+
+  // If rate limit is already exhausted or dangerously low, do NOT touch GitHub API!
+  if (isRateLimitExhausted()) {
+    return {
+      ...baseSnapshot,
+      fromCache: true,
+      rateLimited: true,
+      errorMessage: `GitHub rate limit protected: ${cachedRateLimitInfo?.remaining ?? 0} requests left. Preserving your quota for other projects.`,
+      rateLimitInfo: cachedRateLimitInfo ?? undefined,
+    };
+  }
+
+  // 5. Ultra-conservative 1-call browser refresh
+  const refreshed = await refreshDirectlyInBrowserSafe(baseSnapshot);
+  lastSuccessfulFetchAtMs = now;
+  try {
+    localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(refreshed));
+    localStorage.setItem(CACHE_TIMESTAMP_KEY, String(now));
+  } catch {
+    // ignore
+  }
+  return refreshed;
 }
