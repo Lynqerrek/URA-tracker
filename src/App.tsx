@@ -22,7 +22,6 @@ export default function App() {
   const [data, setData] = useState<TrackerApiResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [selectedModule, setSelectedModule] = useState<string | null>(null);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
 
@@ -41,20 +40,17 @@ export default function App() {
           setLoading(true);
         }
         setSyncing(true);
-        setError(null);
         const payload = await loadTrackerData(forceRefresh, dataRef.current);
         dataRef.current = payload;
         setData(payload);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to reach GitHub API';
-        setError(msg);
+      } catch {
         if (!dataRef.current && forceRefresh) {
           try {
             const fallbackPayload = await loadTrackerData(false, null);
             dataRef.current = fallbackPayload;
             setData(fallbackPayload);
           } catch {
-            // Keep original error banner if fallback snapshot is also unavailable
+            // Keep silent; next 15s interval or manual Sync will retry
           }
         }
       } finally {
@@ -131,22 +127,6 @@ export default function App() {
       />
 
       <main className="mx-auto w-full max-w-[1640px] space-y-5 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        {error && (
-          <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-red-500/30 bg-red-950/40 px-5 py-3.5 sm:flex-row sm:items-center">
-            <div className="text-sm text-red-200">
-              <strong className="font-semibold text-white">GitHub sync warning:</strong>{' '}
-              {error}
-            </div>
-            <button
-              type="button"
-              onClick={() => fetchSummary(true)}
-              className="min-h-[36px] rounded-[6px] bg-red-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-500 shrink-0"
-            >
-              Retry Sync
-            </button>
-          </div>
-        )}
-
         {loading ? (
           <div className="space-y-5">
             <div className="h-[440px] animate-pulse rounded-[14px] border border-white/[0.06] bg-[#0D1017]" />
