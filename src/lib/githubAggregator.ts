@@ -19,10 +19,10 @@ export const OWNER = 'Lynqerrek';
 export const URA_REPO = 'URA-Unauthorized-Rooftop-Access';
 export const GRATEST_REPO = 'gratest';
 
-// Scale constants: 100% = 1,000 commits, and same ratio for Lines of Code (700 LOC = 1 commit = 0.1%)
+// Scale constants: 100% = 1,000,000 lines of code (and 1,000 commits -> 1,000 LOC per commit equivalent)
 export const TARGET_COMMITS = 1000;
-export const LOC_PER_COMMIT_RATIO = 700;
-export const TARGET_LOC = TARGET_COMMITS * LOC_PER_COMMIT_RATIO;
+export const LOC_PER_COMMIT_RATIO = 1000;
+export const TARGET_LOC = 1_000_000;
 
 export const MODULE_COLOR_PALETTE = [
   '#00F5A0', // Mint Cyan

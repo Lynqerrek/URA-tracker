@@ -10,8 +10,8 @@ const URA_REPO = 'URA-Unauthorized-Rooftop-Access';
 const GRATEST_REPO = 'gratest';
 
 const TARGET_COMMITS = 1000;
-const LOC_PER_COMMIT_RATIO = 700;
-const TARGET_LOC = TARGET_COMMITS * LOC_PER_COMMIT_RATIO;
+const LOC_PER_COMMIT_RATIO = 1000;
+const TARGET_LOC = 1_000_000;
 
 const COLOR_PALETTE = [
   '#00F5A0',
