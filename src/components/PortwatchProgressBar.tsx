@@ -48,11 +48,13 @@ function formatReadableDate(dateKey: string): string {
   });
 }
 
+const LOCKED_TARGET_LOC = 1_000_000;
+
 export function PortwatchProgressBar({
   linesOfCode,
   linesAdded,
   linesDeleted,
-  targetLoc,
+  targetLoc = LOCKED_TARGET_LOC,
   locPerCommitRatio,
   commitCount,
   codeFileCount,
@@ -63,7 +65,9 @@ export function PortwatchProgressBar({
   selectedDateKey,
   onResetToLatest,
 }: PortwatchProgressBarProps) {
-  const targetPercent = Math.min(100, (linesOfCode / targetLoc) * 100);
+  // Strictly enforce 1,000,000 LOC target scale
+  const activeTargetLoc = LOCKED_TARGET_LOC;
+  const targetPercent = Math.min(100, (linesOfCode / activeTargetLoc) * 100);
   const [animatedPercent, setAnimatedPercent] = useState<number>(0);
   const animatedPercentRef = useRef<number>(0);
 
@@ -79,7 +83,7 @@ export function PortwatchProgressBar({
     }
 
     const startValue = animatedPercentRef.current;
-    if (Math.abs(targetPercent - startValue) < 0.0001) {
+    if (Math.abs(targetPercent - startValue) < 0.00001) {
       animatedPercentRef.current = targetPercent;
       setAnimatedPercent(targetPercent);
       return;
@@ -116,7 +120,7 @@ export function PortwatchProgressBar({
 
   const barFillWidth = animatedPercent > 0 ? Math.max(0.4, animatedPercent) : 0;
   const pinAnchorLeft = Math.min(93, Math.max(7, barFillWidth));
-  const pinLabel = `${animatedLoc.toLocaleString('en-US')} LOC · ${animatedPercent.toFixed(2)}%`;
+  const pinLabel = `${animatedLoc.toLocaleString('en-US')} LOC · ${animatedPercent.toFixed(3)}%`;
 
   return (
     <section id="progress" className="scroll-mt-20">
@@ -145,7 +149,7 @@ export function PortwatchProgressBar({
 
             <div className="mt-3 flex items-start font-display font-bold tracking-tight tabular-nums leading-none">
               <span className="bg-gradient-to-r from-[#00F5A0] via-[#38BDF8] to-[#EC4899] bg-clip-text text-6xl text-transparent sm:text-7xl lg:text-[84px]">
-                {animatedPercent.toFixed(2)}
+                {animatedPercent.toFixed(3)}
               </span>
               <span className="ml-1 mt-1 text-3xl font-semibold text-slate-400 sm:text-4xl">
                 %
@@ -158,13 +162,13 @@ export function PortwatchProgressBar({
               </strong>{' '}
               of{' '}
               <strong className="font-mono font-medium text-slate-200 tabular-nums">
-                {targetLoc.toLocaleString('en-US')}
+                {activeTargetLoc.toLocaleString('en-US')}
               </strong>{' '}
               lines across{' '}
               <strong className="font-mono font-medium text-slate-200 tabular-nums">
                 {codeFileCount}
               </strong>{' '}
-              files ({locPerCommitRatio.toLocaleString('en-US')} LOC = 0.1%).
+              files ({locPerCommitRatio.toLocaleString('en-US')} LOC = 0.100%).
             </p>
           </div>
 
@@ -230,7 +234,7 @@ export function PortwatchProgressBar({
             {/* Colorful Liquid Glass Bar Track (Only Liquid Glass Element) */}
             <div
               role="progressbar"
-              aria-valuenow={Number(targetPercent.toFixed(2))}
+              aria-valuenow={Number(targetPercent.toFixed(3))}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-label="Development completion progress"
@@ -424,7 +428,7 @@ export function PortwatchProgressBar({
                       key={mod.id}
                       type="button"
                       onClick={() => onSelectModule(isSelected ? null : mod.id)}
-                      title={`${mod.label}: ${mod.linesOfCode.toLocaleString('en-US')} lines (${mod.sharePercent.toFixed(1)}%)`}
+                      title={`${mod.label}: ${mod.linesOfCode.toLocaleString('en-US')} lines (${mod.sharePercent.toFixed(3)}%)`}
                       style={{
                         width: `${Math.max(1.5, mod.sharePercent)}%`,
                         backgroundColor: mod.colorHex,
@@ -459,7 +463,7 @@ export function PortwatchProgressBar({
                         <span className="truncate">{mod.label}</span>
                       </span>
                       <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
-                        {mod.linesOfCode.toLocaleString('en-US')}
+                        {mod.linesOfCode.toLocaleString('en-US')} ({mod.sharePercent.toFixed(3)}%)
                       </span>
                     </button>
                   );
