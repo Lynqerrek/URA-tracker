@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Calendar,
   ExternalLink,
@@ -65,6 +65,7 @@ export function PortwatchProgressBar({
 }: PortwatchProgressBarProps) {
   const targetPercent = Math.min(100, (linesOfCode / targetLoc) * 100);
   const [animatedPercent, setAnimatedPercent] = useState<number>(0);
+  const animatedPercentRef = useRef<number>(0);
 
   useEffect(() => {
     const prefersReducedMotion = window.matchMedia(
@@ -72,23 +73,33 @@ export function PortwatchProgressBar({
     ).matches;
 
     if (prefersReducedMotion) {
+      animatedPercentRef.current = targetPercent;
+      setAnimatedPercent(targetPercent);
+      return;
+    }
+
+    const startValue = animatedPercentRef.current;
+    if (Math.abs(targetPercent - startValue) < 0.0001) {
+      animatedPercentRef.current = targetPercent;
       setAnimatedPercent(targetPercent);
       return;
     }
 
     let rafId = 0;
-    const durationMs = 1350;
+    const durationMs = startValue === 0 ? 1350 : 650;
     const startTime = performance.now();
-    setAnimatedPercent(0);
 
     const step = (now: number) => {
       const elapsed = now - startTime;
       const progress = Math.min(1, elapsed / durationMs);
       const eased = 1 - Math.pow(1 - progress, 3.6);
-      setAnimatedPercent(targetPercent * eased);
+      const next = startValue + (targetPercent - startValue) * eased;
+      animatedPercentRef.current = next;
+      setAnimatedPercent(next);
       if (progress < 1) {
         rafId = requestAnimationFrame(step);
       } else {
+        animatedPercentRef.current = targetPercent;
         setAnimatedPercent(targetPercent);
       }
     };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ExternalLink } from 'lucide-react';
 import { CommitLedger } from './components/CommitLedger';
 import { ContributionHeatmap } from './components/ContributionHeatmap';
@@ -6,6 +6,8 @@ import { PortwatchProgressBar } from './components/PortwatchProgressBar';
 import { TopBar } from './components/TopBar';
 import { loadTrackerData } from './services/githubTracker';
 import type { ModuleGroup, TrackerApiResponse } from './types/tracker';
+
+const AUTO_SYNC_INTERVAL_MS = 15_000;
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', {
@@ -24,38 +26,57 @@ export default function App() {
   const [selectedModule, setSelectedModule] = useState<string | null>(null);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
 
-  const fetchSummary = useCallback(
-    async (forceRefresh = false) => {
+  const dataRef = useRef<TrackerApiResponse | null>(null);
+  dataRef.current = data;
+  const inFlightSyncRef = useRef<Promise<void> | null>(null);
+
+  const fetchSummary = useCallback(async (forceRefresh = true) => {
+    if (inFlightSyncRef.current) {
+      return inFlightSyncRef.current;
+    }
+
+    const run = (async () => {
       try {
-        if (forceRefresh) {
-          setSyncing(true);
-        } else {
+        if (!dataRef.current) {
           setLoading(true);
         }
+        setSyncing(true);
         setError(null);
-        const payload = await loadTrackerData(forceRefresh, data);
+        const payload = await loadTrackerData(forceRefresh, dataRef.current);
+        dataRef.current = payload;
         setData(payload);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to reach GitHub API';
         setError(msg);
+        if (!dataRef.current && forceRefresh) {
+          try {
+            const fallbackPayload = await loadTrackerData(false, null);
+            dataRef.current = fallbackPayload;
+            setData(fallbackPayload);
+          } catch {
+            // Keep original error banner if fallback snapshot is also unavailable
+          }
+        }
       } finally {
         setLoading(false);
         setSyncing(false);
+        inFlightSyncRef.current = null;
       }
-    },
-    [data],
-  );
+    })();
+
+    inFlightSyncRef.current = run;
+    return run;
+  }, []);
 
   useEffect(() => {
-    loadTrackerData(false, null)
-      .then((payload) => {
-        setData(payload);
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Unable to reach GitHub API');
-      })
-      .finally(() => setLoading(false));
-  }, []);
+    void fetchSummary(true);
+
+    const intervalId = window.setInterval(() => {
+      void fetchSummary(true);
+    }, AUTO_SYNC_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, [fetchSummary]);
 
   const activeView = useMemo(() => {
     if (!data) return null;

@@ -9,10 +9,11 @@ dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_TTL_MS = 14 * 1000;
 
 let cachedPayload: TrackerApiResponse | null = null;
 let cachedAtMs = 0;
+let inFlightRefresh: Promise<TrackerApiResponse> | null = null;
 
 async function getSummary(forceRefresh: boolean): Promise<TrackerApiResponse> {
   const now = Date.now();
@@ -20,24 +21,34 @@ async function getSummary(forceRefresh: boolean): Promise<TrackerApiResponse> {
     return { ...cachedPayload, fromCache: true };
   }
 
-  try {
-    const payload = await generateFullTrackerSummary();
-    cachedPayload = payload;
-    cachedAtMs = now;
-    return payload;
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to fetch GitHub repositories';
-    const isRateLimit = message.includes('403') || message.toLowerCase().includes('rate limit');
-    if (cachedPayload) {
-      return {
-        ...cachedPayload,
-        fromCache: true,
-        rateLimited: isRateLimit,
-        errorMessage: message,
-      };
-    }
-    throw err;
+  if (inFlightRefresh) {
+    return inFlightRefresh;
   }
+
+  inFlightRefresh = (async () => {
+    try {
+      const payload = await generateFullTrackerSummary();
+      cachedPayload = payload;
+      cachedAtMs = Date.now();
+      return payload;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to fetch GitHub repositories';
+      const isRateLimit = message.includes('403') || message.toLowerCase().includes('rate limit');
+      if (cachedPayload) {
+        return {
+          ...cachedPayload,
+          fromCache: true,
+          rateLimited: isRateLimit,
+          errorMessage: message,
+        };
+      }
+      throw err;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+
+  return inFlightRefresh;
 }
 
 async function startServer() {
@@ -46,6 +57,7 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   app.get('/api/github/ura-summary', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     try {
       const forceRefresh = req.query.refresh === '1';
       const data = await getSummary(forceRefresh);

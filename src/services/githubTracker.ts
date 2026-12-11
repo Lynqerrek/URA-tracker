@@ -66,7 +66,7 @@ function classifyCommitModule(message: string, knownModuleIds: string[]): string
 
 async function fetchJsonSafe<T>(url: string): Promise<T | null> {
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) return null;
     const ct = res.headers.get('content-type') || '';
     if (!ct.includes('application/json')) return null;
@@ -101,6 +101,7 @@ async function fetchRepoCommitsBrowser(repo: string): Promise<GhCommit[]> {
   for (let page = 1; page <= 15; page += 1) {
     const res = await fetch(
       `https://api.github.com/repos/${OWNER}/${repo}/commits?per_page=100&page=${page}`,
+      { cache: 'no-store' },
     );
     if (!res.ok) throw new Error(`GitHub API returned ${res.status} for ${repo}`);
     const batch = (await res.json()) as GhCommit[];
@@ -118,10 +119,10 @@ async function refreshDirectlyInBrowser(
   existingStatic: TrackerApiResponse | null,
 ): Promise<TrackerApiResponse> {
   const [uraMeta, gratestMeta] = await Promise.all([
-    fetch(`https://api.github.com/repos/${OWNER}/${URA_REPO}`).then((r) =>
+    fetch(`https://api.github.com/repos/${OWNER}/${URA_REPO}`, { cache: 'no-store' }).then((r) =>
       r.json(),
     ) as Promise<GhRepo>,
-    fetch(`https://api.github.com/repos/${OWNER}/${GRATEST_REPO}`).then((r) =>
+    fetch(`https://api.github.com/repos/${OWNER}/${GRATEST_REPO}`, { cache: 'no-store' }).then((r) =>
       r.json(),
     ) as Promise<GhRepo>,
   ]);
@@ -132,16 +133,18 @@ async function refreshDirectlyInBrowser(
       fetchRepoCommitsBrowser(GRATEST_REPO),
       fetch(
         `https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/git/trees/${gratestMeta.default_branch}?recursive=1`,
+        { cache: 'no-store' },
       ).then((r) => r.json()) as Promise<GhTree>,
       fetch(
         `https://api.github.com/repos/${OWNER}/${URA_REPO}/git/trees/${uraMeta.default_branch}?recursive=1`,
+        { cache: 'no-store' },
       ).then((r) => r.json()) as Promise<GhTree>,
-      fetch(`https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/languages`).then(
-        (r) => r.json(),
-      ) as Promise<Record<string, number>>,
-      fetch(`https://api.github.com/repos/${OWNER}/${URA_REPO}/languages`).then((r) =>
-        r.json(),
-      ) as Promise<Record<string, number>>,
+      fetch(`https://api.github.com/repos/${OWNER}/${GRATEST_REPO}/languages`, {
+        cache: 'no-store',
+      }).then((r) => r.json()) as Promise<Record<string, number>>,
+      fetch(`https://api.github.com/repos/${OWNER}/${URA_REPO}/languages`, {
+        cache: 'no-store',
+      }).then((r) => r.json()) as Promise<Record<string, number>>,
     ]);
 
   // Estimate bytes-per-line ratio from existing static snapshot if present (~37.1 bytes/line)
