@@ -46,7 +46,11 @@ interface RawGitCommit {
   dateIso: string;
   authorName: string;
   message: string;
+  additions: number;
+  deletions: number;
 }
+
+const GRATEST_MIGRATION_IMPORT_SHA = '141c476e43c74f0f1f868c449a761d1ba02561ad';
 
 export function isSourceCodeFile(filePath: string): boolean {
   return /\.(ts|tsx|js|jsx|css|html|glsl|wgsl|cs|cpp|c|h|py|rs)$/i.test(filePath);
@@ -157,21 +161,42 @@ async function syncLocalBareRepo(repoName: string): Promise<string> {
   return repoDir;
 }
 
-async function getGitCommits(repoDir: string): Promise<RawGitCommit[]> {
+async function getGitCommits(repoDir: string, key: RepoKey): Promise<RawGitCommit[]> {
   const raw = await runGit(
-    ['log', 'HEAD', '--format=%H%x1f%aI%x1f%an%x1f%B%x1e'],
+    ['log', 'HEAD', '--root', '--no-renames', '--numstat', '--format=%x1e%H%x1f%aI%x1f%an%x1f%B%x1d'],
     repoDir,
   );
   const records = raw.split('\x1e').filter((r) => r.trim().length > 0);
 
   return records.map((rec) => {
-    const [sha, rawDate, authorName, message] = rec.trim().split('\x1f');
+    const [metaPart, statPart = ''] = rec.split('\x1d');
+    const [sha, rawDate, authorName, message] = metaPart.trim().split('\x1f');
+    const cleanSha = sha.trim();
     const dateIso = new Date(rawDate).toISOString();
+
+    let additions = 0;
+    let deletions = 0;
+
+    // Skip counting the initial URA->gratest repository copy commit so URA's lines aren't double-counted
+    if (!(key === 'gratest' && cleanSha === GRATEST_MIGRATION_IMPORT_SHA)) {
+      for (const line of statPart.split('\n')) {
+        if (!line.trim()) continue;
+        const parts = line.split('\t');
+        if (parts.length < 3) continue;
+        const filePath = parts.slice(2).join('\t');
+        if (!isSourceCodeFile(filePath)) continue;
+        additions += parts[0] === '-' ? 0 : Number(parts[0]) || 0;
+        deletions += parts[1] === '-' ? 0 : Number(parts[1]) || 0;
+      }
+    }
+
     return {
-      sha: sha.trim(),
+      sha: cleanSha,
       dateIso,
       authorName: (authorName ?? OWNER).trim(),
       message: (message ?? '').trim(),
+      additions,
+      deletions,
     };
   });
 }
@@ -270,13 +295,15 @@ async function readOptionalFileAtHead(
 async function inspectGitRepo(key: RepoKey, repoName: string) {
   const repoDir = await syncLocalBareRepo(repoName);
   const branchRaw = (await runGit(['symbolic-ref', '--short', 'HEAD'], repoDir)).trim();
-  const commits = await getGitCommits(repoDir);
+  const commits = await getGitCommits(repoDir, key);
   const headSha = commits[0]?.sha ?? 'HEAD';
   const headTree = await getSourceFilesAtCommit(repoDir, headSha);
 
   const firstCommit = commits[commits.length - 1];
   const latestCommit = commits[0];
   const linesOfCode = headTree.files.reduce((sum, f) => sum + f.linesOfCode, 0);
+  const linesAdded = commits.reduce((sum, c) => sum + c.additions, 0);
+  const linesDeleted = commits.reduce((sum, c) => sum + c.deletions, 0);
 
   const summary: RepoSummary = {
     key,
@@ -291,6 +318,8 @@ async function inspectGitRepo(key: RepoKey, repoName: string) {
     commitCount: commits.length,
     fileCount: headTree.files.length,
     linesOfCode,
+    linesAdded,
+    linesDeleted,
     typescriptBytes: headTree.totalTsBytes,
     totalCodeBytes: headTree.totalCodeBytes,
   };
@@ -391,6 +420,8 @@ export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> 
         dateKey,
         htmlUrl: `https://github.com/${OWNER}/${repoName}/commit/${c.sha}`,
         moduleId,
+        additions: c.additions,
+        deletions: c.deletions,
       };
     })
     .sort((a, b) => b.dateIso.localeCompare(a.dateIso));
@@ -421,8 +452,12 @@ export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> 
     const dayTree = await getSourceFilesAtCommit(targetRepoDir, targetCommit.sha);
 
     const dayCommitCounts = new Map<string, number>();
+    let dayLinesAdded = 0;
+    let dayLinesDeleted = 0;
     for (const c of commitsUpToDay) {
       dayCommitCounts.set(c.moduleId, (dayCommitCounts.get(c.moduleId) ?? 0) + 1);
+      dayLinesAdded += c.additions;
+      dayLinesDeleted += c.deletions;
     }
 
     const dayLoc = dayTree.files.reduce((sum, f) => sum + f.linesOfCode, 0);
@@ -432,6 +467,8 @@ export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> 
       dateKey,
       cumulativeCommits: commitsUpToDay.length,
       linesOfCode: dayLoc,
+      linesAdded: dayLinesAdded,
+      linesDeleted: dayLinesDeleted,
       codeFileCount: dayTree.files.length,
       repoUsed: targetCommit.repo,
       modules: dayModules,
@@ -441,6 +478,8 @@ export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> 
   const firstCommit = commits[commits.length - 1];
   const latestCommit = commits[0];
   const totalLinesOfCode = gratest.summary.linesOfCode;
+  const totalLinesAdded = ura.summary.linesAdded + gratest.summary.linesAdded;
+  const totalLinesDeleted = ura.summary.linesDeleted + gratest.summary.linesDeleted;
 
   return {
     gameName: 'URA: Unauthorized Rooftop Access',
@@ -462,6 +501,8 @@ export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> 
       activeDays: activeDaySet.size,
       latestCodeFiles: gratest.summary.fileCount,
       totalLinesOfCode,
+      totalLinesAdded,
+      totalLinesDeleted,
       uraLinesOfCode: ura.summary.linesOfCode,
       locGrowth: totalLinesOfCode - ura.summary.linesOfCode,
       newFilesInGratest: files.filter((f) => f.addedInGratest).length,

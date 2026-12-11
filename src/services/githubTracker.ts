@@ -202,12 +202,21 @@ async function refreshDirectlyInBrowser(
   const commitCountsByModule = new Map<string, number>();
   const activeDaySet = new Set<string>();
 
+  const existingCommitStats = new Map<string, { additions: number; deletions: number }>();
+  for (const prev of existingStatic?.commits ?? []) {
+    existingCommitStats.set(prev.sha, {
+      additions: prev.additions ?? 0,
+      deletions: prev.deletions ?? 0,
+    });
+  }
+
   const commits: CommitItem[] = combinedRaw
     .map(({ repo, repoName, c }) => {
       const headline = c.commit.message.split('\n')[0]?.trim() || 'Update';
       const dateIso = c.commit.author.date;
       const dateKey = dateIso.slice(0, 10);
       const moduleId = classifyCommitModule(c.commit.message, sortedModuleIds);
+      const prevStat = existingCommitStats.get(c.sha);
       activeDaySet.add(dateKey);
       commitCountsByModule.set(moduleId, (commitCountsByModule.get(moduleId) ?? 0) + 1);
       return {
@@ -222,6 +231,8 @@ async function refreshDirectlyInBrowser(
         dateKey,
         htmlUrl: c.html_url,
         moduleId,
+        additions: prevStat?.additions ?? 0,
+        deletions: prevStat?.deletions ?? 0,
       };
     })
     .sort((a, b) => b.dateIso.localeCompare(a.dateIso));
@@ -240,6 +251,23 @@ async function refreshDirectlyInBrowser(
     };
   });
 
+  const uraLoc = existingStatic?.repos.ura.linesOfCode ?? 27694;
+  const uraAdded =
+    existingStatic?.repos.ura.linesAdded ??
+    commits.filter((c) => c.repo === 'ura').reduce((s, c) => s + c.additions, 0);
+  const uraDeleted =
+    existingStatic?.repos.ura.linesDeleted ??
+    commits.filter((c) => c.repo === 'ura').reduce((s, c) => s + c.deletions, 0);
+  const gratestAdded =
+    existingStatic?.repos.gratest.linesAdded ??
+    commits.filter((c) => c.repo === 'gratest').reduce((s, c) => s + c.additions, 0);
+  const gratestDeleted =
+    existingStatic?.repos.gratest.linesDeleted ??
+    commits.filter((c) => c.repo === 'gratest').reduce((s, c) => s + c.deletions, 0);
+
+  const totalLinesAdded = uraAdded + gratestAdded;
+  const totalLinesDeleted = uraDeleted + gratestDeleted;
+
   const dailySnapshots = { ...(existingStatic?.dailySnapshots ?? {}) };
   const latestKey = commits[0]?.dateKey;
   if (latestKey) {
@@ -247,13 +275,14 @@ async function refreshDirectlyInBrowser(
       dateKey: latestKey,
       cumulativeCommits: commits.length,
       linesOfCode: totalLinesOfCode,
+      linesAdded: totalLinesAdded,
+      linesDeleted: totalLinesDeleted,
       codeFileCount: files.length,
       repoUsed: 'gratest',
       modules,
     };
   }
 
-  const uraLoc = existingStatic?.repos.ura.linesOfCode ?? 27694;
   const uraLangTotal = Object.values(uraLangs).reduce((s, n) => s + n, 0);
   const gratestLangTotal = Object.values(gratestLangs).reduce((s, n) => s + n, 0);
 
@@ -282,6 +311,8 @@ async function refreshDirectlyInBrowser(
         commitCount: uraCommits.length,
         fileCount: uraSizeMap.size,
         linesOfCode: uraLoc,
+        linesAdded: uraAdded,
+        linesDeleted: uraDeleted,
         typescriptBytes: uraLangs.TypeScript ?? 0,
         totalCodeBytes: uraLangTotal,
       },
@@ -298,6 +329,8 @@ async function refreshDirectlyInBrowser(
         commitCount: gratestCommits.length,
         fileCount: files.length,
         linesOfCode: totalLinesOfCode,
+        linesAdded: gratestAdded,
+        linesDeleted: gratestDeleted,
         typescriptBytes: gratestLangs.TypeScript ?? 0,
         totalCodeBytes: gratestLangTotal,
       },
@@ -307,6 +340,8 @@ async function refreshDirectlyInBrowser(
       activeDays: activeDaySet.size,
       latestCodeFiles: files.length,
       totalLinesOfCode,
+      totalLinesAdded,
+      totalLinesDeleted,
       uraLinesOfCode: uraLoc,
       locGrowth: totalLinesOfCode - uraLoc,
       newFilesInGratest: files.filter((f) => f.addedInGratest).length,

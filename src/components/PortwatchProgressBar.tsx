@@ -1,15 +1,21 @@
-import { useState } from 'react';
-import { Calendar, ExternalLink, Play, RotateCcw } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  Calendar,
+  ExternalLink,
+  Minus,
+  Play,
+  Plus,
+  RotateCcw,
+} from 'lucide-react';
 import type { ModuleGroup } from '../types/tracker';
-
-type TrackingMetric = 'loc' | 'commits';
 
 interface PortwatchProgressBarProps {
   linesOfCode: number;
+  linesAdded: number;
+  linesDeleted: number;
   targetLoc: number;
   locPerCommitRatio: number;
   commitCount: number;
-  targetCommits: number;
   codeFileCount: number;
   liveDemoUrl: string;
   modules: ModuleGroup[];
@@ -19,12 +25,17 @@ interface PortwatchProgressBarProps {
   onResetToLatest: () => void;
 }
 
+const SEGMENT_DIVIDERS = [
+  5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95,
+];
+
 const SCALE_MILESTONES = [
-  { percent: 5, label: 'Foundation', sub: '50K LOC · 50 commits' },
-  { percent: 25, label: 'Core Loop', sub: '250K LOC · 250 commits' },
-  { percent: 50, label: 'Halfway', sub: '500K LOC · 500 commits' },
-  { percent: 75, label: 'Late Stage', sub: '750K LOC · 750 commits' },
-  { percent: 100, label: 'Complete', sub: '1M LOC · 1,000 commits' },
+  { percent: 5, label: 'Foundation', locSub: '50K', row: 1 },
+  { percent: 15, label: 'Core Physics', locSub: '150K', row: 2 },
+  { percent: 25, label: 'Core Loop', locSub: '250K', row: 1 },
+  { percent: 50, label: 'Halfway', locSub: '500K', row: 1 },
+  { percent: 75, label: 'Late Stage', locSub: '750K', row: 1 },
+  { percent: 100, label: 'Complete', locSub: '1M', row: 1 },
 ];
 
 function formatReadableDate(dateKey: string): string {
@@ -39,10 +50,11 @@ function formatReadableDate(dateKey: string): string {
 
 export function PortwatchProgressBar({
   linesOfCode,
+  linesAdded,
+  linesDeleted,
   targetLoc,
   locPerCommitRatio,
   commitCount,
-  targetCommits,
   codeFileCount,
   liveDemoUrl,
   modules,
@@ -51,209 +63,298 @@ export function PortwatchProgressBar({
   selectedDateKey,
   onResetToLatest,
 }: PortwatchProgressBarProps) {
-  const [metric, setMetric] = useState<TrackingMetric>('loc');
+  const targetPercent = Math.min(100, (linesOfCode / targetLoc) * 100);
+  const [animatedPercent, setAnimatedPercent] = useState<number>(0);
 
-  const locPercent = Math.min(100, (linesOfCode / targetLoc) * 100);
-  const commitPercent = Math.min(100, (commitCount / targetCommits) * 100);
-  const activePercent = metric === 'loc' ? locPercent : commitPercent;
+  useEffect(() => {
+    const prefersReducedMotion = window.matchMedia(
+      '(prefers-reduced-motion: reduce)',
+    ).matches;
+
+    if (prefersReducedMotion) {
+      setAnimatedPercent(targetPercent);
+      return;
+    }
+
+    let rafId = 0;
+    const durationMs = 1350;
+    const startTime = performance.now();
+    setAnimatedPercent(0);
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3.6);
+      setAnimatedPercent(targetPercent * eased);
+      if (progress < 1) {
+        rafId = requestAnimationFrame(step);
+      } else {
+        setAnimatedPercent(targetPercent);
+      }
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [targetPercent]);
+
+  const progressRatio =
+    targetPercent > 0 ? Math.min(1, animatedPercent / targetPercent) : 0;
+  const animatedLoc = Math.round(linesOfCode * progressRatio);
+  const animatedAdded = Math.round(linesAdded * progressRatio);
+  const animatedDeleted = Math.round(linesDeleted * progressRatio);
+
+  const barFillWidth = animatedPercent > 0 ? Math.max(0.4, animatedPercent) : 0;
+  const pinAnchorLeft = Math.min(93, Math.max(7, barFillWidth));
+  const pinLabel = `${animatedLoc.toLocaleString('en-US')} LOC · ${animatedPercent.toFixed(2)}%`;
 
   return (
     <section id="progress" className="scroll-mt-20">
-      <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-[#101726] p-6 shadow-2xl sm:p-8 lg:p-10">
-        {/* Subtle ambient corner glow */}
-        <div className="pointer-events-none absolute -top-32 -left-24 h-80 w-80 rounded-full bg-[#00F5A0]/8 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-32 right-0 h-80 w-80 rounded-full bg-sky-500/8 blur-3xl" />
-
-        {/* Header & Hero Metrics */}
-        <div className="relative flex flex-col justify-between gap-8 lg:flex-row lg:items-start">
+      <div className="minimal-panel rounded-[14px] p-5 sm:p-7 lg:p-8">
+        {/* Minimal Hero Header */}
+        <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2.5 text-xs font-medium text-slate-300">
-              <span className="font-mono font-semibold tracking-wider text-slate-200 uppercase">
-                Overall Progress
-              </span>
-              <span className="text-slate-600" aria-hidden="true">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-400">
+              <span className="text-slate-300">Overall Progress</span>
+              <span aria-hidden="true" className="text-white/20">
                 ·
               </span>
-              <span className="font-mono text-slate-400">
-                100% = 1,000,000 lines of code / 1,000 commits
-              </span>
+              <span className="font-mono tabular-nums">1,000,000 LOC target</span>
               {selectedDateKey && (
                 <>
-                  <span className="text-slate-600" aria-hidden="true">
+                  <span aria-hidden="true" className="text-white/20">
                     ·
                   </span>
-                  <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-[#00F5A0]">
+                  <span className="inline-flex items-center gap-1.5 font-mono font-medium text-[#38BDF8]">
                     <Calendar className="h-3.5 w-3.5" />
-                    <span>Snapshot: {formatReadableDate(selectedDateKey)}</span>
+                    <span>{formatReadableDate(selectedDateKey)}</span>
                   </span>
                 </>
               )}
             </div>
 
-            {/* Big Readable Percentage + Metric Toggle */}
-            <div className="mt-4 flex flex-wrap items-center gap-5">
-              <span className="font-display text-6xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-[#00F5A0] via-[#22D3EE] to-[#3B82F6] sm:text-7xl tabular-nums">
-                {activePercent.toFixed(2)}%
+            <div className="mt-3 flex items-start font-display font-bold tracking-tight tabular-nums leading-none">
+              <span className="bg-gradient-to-r from-[#00F5A0] via-[#38BDF8] to-[#EC4899] bg-clip-text text-6xl text-transparent sm:text-7xl lg:text-[84px]">
+                {animatedPercent.toFixed(2)}
               </span>
-
-              <div className="inline-flex items-center gap-1 rounded-xl border border-slate-700/80 bg-[#172033] p-1">
-                <button
-                  type="button"
-                  onClick={() => setMetric('loc')}
-                  className={`min-h-[36px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    metric === 'loc'
-                      ? 'bg-white text-slate-950 shadow-sm'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  Lines of Code
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMetric('commits')}
-                  className={`min-h-[36px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    metric === 'commits'
-                      ? 'bg-white text-slate-950 shadow-sm'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  Commits
-                </button>
-              </div>
+              <span className="ml-1 mt-1 text-3xl font-semibold text-slate-400 sm:text-4xl">
+                %
+              </span>
             </div>
 
-            <p className="mt-4 max-w-2xl text-[15px] leading-relaxed text-slate-300">
-              {metric === 'loc' ? (
-                <>
-                  Currently at{' '}
-                  <strong className="font-mono font-semibold text-white">
-                    {linesOfCode.toLocaleString('en-US')}
-                  </strong>{' '}
-                  of{' '}
-                  <strong className="font-mono font-semibold text-white">
-                    {targetLoc.toLocaleString('en-US')}
-                  </strong>{' '}
-                  lines of code across{' '}
-                  <strong className="font-mono font-semibold text-white">
-                    {codeFileCount}
-                  </strong>{' '}
-                  source files ({locPerCommitRatio.toLocaleString('en-US')} lines = 0.1%).
-                </>
-              ) : (
-                <>
-                  Currently at{' '}
-                  <strong className="font-mono font-semibold text-white">
-                    {commitCount.toLocaleString('en-US')}
-                  </strong>{' '}
-                  of{' '}
-                  <strong className="font-mono font-semibold text-white">
-                    {targetCommits.toLocaleString('en-US')}
-                  </strong>{' '}
-                  combined commits across{' '}
-                  <span className="font-mono text-slate-100">
-                    URA-Unauthorized-Rooftop-Access
-                  </span>{' '}
-                  and <span className="font-mono text-slate-100">gratest</span> (1 commit =
-                  0.1%).
-                </>
-              )}
+            <p className="mt-2.5 text-sm text-slate-400">
+              <strong className="font-mono font-medium text-slate-200 tabular-nums">
+                {linesOfCode.toLocaleString('en-US')}
+              </strong>{' '}
+              of{' '}
+              <strong className="font-mono font-medium text-slate-200 tabular-nums">
+                {targetLoc.toLocaleString('en-US')}
+              </strong>{' '}
+              lines across{' '}
+              <strong className="font-mono font-medium text-slate-200 tabular-nums">
+                {codeFileCount}
+              </strong>{' '}
+              files ({locPerCommitRatio.toLocaleString('en-US')} LOC = 0.1%).
             </p>
           </div>
 
-          {/* Right KPI Stat Tiles */}
-          <div className="grid grid-cols-3 gap-3 shrink-0 lg:min-w-[380px]">
-            <div className="rounded-xl border border-slate-800 bg-[#172033]/80 p-4">
-              <div className="text-xs font-medium text-slate-400">Lines of Code</div>
-              <div className="mt-1.5 font-display text-xl font-bold text-white tabular-nums sm:text-2xl">
+          {/* Minimal Hairline-Divided Metric Strip */}
+          <div className="grid grid-cols-3 divide-x divide-white/[0.08] border-t border-white/[0.08] pt-4 lg:border-t-0 lg:pt-0 lg:min-w-[360px]">
+            <div className="pr-4">
+              <div className="text-[11px] font-medium text-slate-400">
+                Current LOC
+              </div>
+              <div className="mt-1 font-display text-xl font-semibold text-white tabular-nums sm:text-2xl">
                 {linesOfCode.toLocaleString('en-US')}
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-800 bg-[#172033]/80 p-4">
-              <div className="text-xs font-medium text-slate-400">Total Commits</div>
-              <div className="mt-1.5 font-display text-xl font-bold text-white tabular-nums sm:text-2xl">
+            <div className="px-4">
+              <div className="text-[11px] font-medium text-slate-400">
+                Commits
+              </div>
+              <div className="mt-1 font-display text-xl font-semibold text-white tabular-nums sm:text-2xl">
                 {commitCount.toLocaleString('en-US')}
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-800 bg-[#172033]/80 p-4">
-              <div className="text-xs font-medium text-slate-400">Source Files</div>
-              <div className="mt-1.5 font-display text-xl font-bold text-white tabular-nums sm:text-2xl">
+            <div className="pl-4">
+              <div className="text-[11px] font-medium text-slate-400">
+                Source Files
+              </div>
+              <div className="mt-1 font-display text-xl font-semibold text-white tabular-nums sm:text-2xl">
                 {codeFileCount}
               </div>
             </div>
           </div>
         </div>
 
-        {/* Continuous Segmented Progress Track */}
-        <div className="relative mt-9">
-          <div className="relative h-8 w-full overflow-hidden rounded-full bg-[#172033] ring-1 ring-slate-700/80">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#00F5A0] via-[#22D3EE] to-[#3B82F6] transition-all duration-500 ease-out"
-              style={{
-                width: `${activePercent > 0 ? Math.max(1.2, activePercent) : 0}%`,
-              }}
-            />
-
-            {[10, 20, 30, 40, 50, 60, 70, 80, 90].map((tick) => (
-              <div
-                key={tick}
-                className="pointer-events-none absolute top-0 bottom-0 w-px bg-[#101726]"
-                style={{ left: `${tick}%` }}
-              />
-            ))}
+        {/* Wide Colorful Liquid Glass Progress Bar Flanked at Screen Sides by Lines Added & Deleted */}
+        <div className="mt-8 grid grid-cols-2 items-center gap-4 lg:flex lg:items-center lg:gap-6">
+          {/* Far Left Side: Overall Lines Added */}
+          <div className="order-2 lg:order-1 lg:w-40 lg:shrink-0">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400">
+              <Plus className="h-3.5 w-3.5 text-[#00F5A0]" />
+              <span>Lines Added</span>
+            </div>
+            <div className="mt-1 font-display text-2xl font-bold text-[#00F5A0] tabular-nums sm:text-[28px]">
+              +{animatedAdded.toLocaleString('en-US')}
+            </div>
           </div>
 
-          {/* Clean 5-Column Milestone Scale */}
-          <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-5">
-            {SCALE_MILESTONES.map((stage) => {
-              const reached = activePercent >= stage.percent;
-              return (
+          {/* Center: Continuous Blocky Colorful Liquid Glass Bar */}
+          <div className="col-span-2 order-1 min-w-0 lg:order-2 lg:flex-1">
+            {/* Callout Flag Above Bar Tip */}
+            <div className="relative mb-2 h-7 w-full">
+              <div
+                className="absolute bottom-0 flex -translate-x-1/2 flex-col items-center"
+                style={{ left: `${pinAnchorLeft}%` }}
+              >
+                <span className="rounded-[5px] border border-white/20 bg-[#111622] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-white whitespace-nowrap tabular-nums">
+                  {pinLabel}
+                </span>
+                <span className="h-1.5 w-0.5 bg-[#00F5A0]" />
+              </div>
+            </div>
+
+            {/* Colorful Liquid Glass Bar Track (Only Liquid Glass Element) */}
+            <div
+              role="progressbar"
+              aria-valuenow={Number(targetPercent.toFixed(2))}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Development completion progress"
+              className="colorful-glass-track relative h-14 sm:h-16 w-full overflow-hidden rounded-[8px]"
+            >
+              {/* Continuous Colorful Liquid Glass Fill */}
+              <div
+                className="colorful-glass-fill h-full rounded-r-[4px]"
+                style={{ width: `${barFillWidth}%` }}
+              />
+
+              {/* Subtle Vertical Block Slice Dividers */}
+              {SEGMENT_DIVIDERS.map((tick) => (
                 <div
-                  key={stage.percent}
-                  className="flex flex-col border-t border-slate-800 pt-3"
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                        reached ? 'bg-[#00F5A0]' : 'bg-slate-700'
-                      }`}
-                    />
-                    <span
-                      className={`font-mono text-sm font-bold tabular-nums ${
-                        reached ? 'text-[#00F5A0]' : 'text-slate-300'
-                      }`}
-                    >
-                      {stage.percent}%
-                    </span>
-                    <span
-                      className={`text-sm font-semibold truncate ${
-                        reached ? 'text-white' : 'text-slate-300'
-                      }`}
-                    >
-                      {stage.label}
-                    </span>
+                  key={tick}
+                  className="pointer-events-none absolute top-0 bottom-0 z-10 w-[2px] bg-[#07090F]/55"
+                  style={{ left: `${tick}%` }}
+                />
+              ))}
+            </div>
+
+            {/* Desktop Staggered Milestones */}
+            <div className="relative mt-3 hidden h-12 md:block">
+              {SCALE_MILESTONES.map((stage) => {
+                const reached = animatedPercent >= stage.percent;
+                const isRightEdge = stage.percent === 100;
+                const isLeftEdge = stage.percent === 5;
+                const isRow2 = stage.row === 2;
+
+                return (
+                  <div
+                    key={stage.percent}
+                    style={{
+                      ...(isRightEdge ? { right: 0 } : { left: `${stage.percent}%` }),
+                      top: isRow2 ? '24px' : '0px',
+                    }}
+                    className={`absolute flex flex-col ${
+                      isRightEdge
+                        ? 'items-end text-right'
+                        : isLeftEdge
+                          ? 'items-start text-left'
+                          : '-translate-x-1/2 items-center text-center'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-[1px] ${
+                          reached
+                            ? 'bg-[#00F5A0]'
+                            : 'border border-white/30 bg-transparent'
+                        }`}
+                      />
+                      <span
+                        className={`font-mono text-[11px] font-semibold tabular-nums ${
+                          reached ? 'text-[#00F5A0]' : 'text-slate-400'
+                        }`}
+                      >
+                        {stage.percent}%
+                      </span>
+                      <span
+                        className={`text-[11px] font-medium whitespace-nowrap ${
+                          reached ? 'text-slate-100' : 'text-slate-400'
+                        }`}
+                      >
+                        {stage.label}
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-500 whitespace-nowrap tabular-nums">
+                        {stage.locSub}
+                      </span>
+                    </div>
                   </div>
-                  <span className="mt-1 pl-[18px] font-mono text-xs text-slate-400">
-                    {stage.sub}
-                  </span>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
+
+            {/* Mobile Milestones */}
+            <div className="mt-4 grid grid-cols-2 gap-3 md:hidden">
+              {SCALE_MILESTONES.map((stage) => {
+                const reached = animatedPercent >= stage.percent;
+                return (
+                  <div
+                    key={stage.percent}
+                    className="border-t border-white/[0.07] pt-2"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-[1px] ${
+                          reached
+                            ? 'bg-[#00F5A0]'
+                            : 'border border-white/30 bg-transparent'
+                        }`}
+                      />
+                      <span
+                        className={`font-mono text-xs font-semibold tabular-nums ${
+                          reached ? 'text-[#00F5A0]' : 'text-slate-400'
+                        }`}
+                      >
+                        {stage.percent}%
+                      </span>
+                      <span className="text-xs font-medium text-slate-200">
+                        {stage.label}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 pl-3 font-mono text-[11px] text-slate-500 tabular-nums">
+                      {stage.locSub}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Far Right Side: Overall Lines Deleted */}
+          <div className="order-3 text-right lg:w-40 lg:shrink-0">
+            <div className="inline-flex items-center justify-end gap-1.5 text-xs font-medium text-slate-400">
+              <Minus className="h-3.5 w-3.5 text-[#FB7185]" />
+              <span>Lines Deleted</span>
+            </div>
+            <div className="mt-1 font-display text-2xl font-bold text-[#FB7185] tabular-nums sm:text-[28px]">
+              -{animatedDeleted.toLocaleString('en-US')}
+            </div>
           </div>
         </div>
 
-        {/* Action Strip */}
-        <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-slate-800 pt-6">
+        {/* Minimal Action Row */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-white/[0.07] pt-5">
           <div className="flex flex-wrap items-center gap-3">
             <a
               href={liveDemoUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-gradient-to-r from-[#00F5A0] to-[#22D3EE] px-4 py-2 text-xs font-bold text-slate-950 transition-opacity hover:opacity-90 whitespace-nowrap"
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-[8px] bg-white px-4 py-1.5 text-xs font-semibold text-[#07090F] transition-colors hover:bg-slate-200 whitespace-nowrap"
             >
-              <Play className="h-3.5 w-3.5 fill-slate-950" />
-              <span>Play Live 3D Build</span>
+              <Play className="h-3.5 w-3.5 fill-[#07090F]" />
+              <span>Play Live Build</span>
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
 
@@ -261,43 +362,49 @@ export function PortwatchProgressBar({
               <button
                 type="button"
                 onClick={onResetToLatest}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#00F5A0]/40 bg-[#00F5A0]/10 px-4 py-2 text-xs font-semibold text-[#00F5A0] transition-colors hover:bg-[#00F5A0]/20 whitespace-nowrap"
+                className="inline-flex min-h-[38px] items-center gap-2 rounded-[8px] border border-white/[0.12] bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/[0.09] whitespace-nowrap"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>Return to Latest Progress</span>
+                <span>Reset to Latest</span>
               </button>
             )}
           </div>
 
-          <span className="text-xs text-slate-400">
-            Select any block in the calendar below to view progress as of that date
+          <span className="text-xs text-slate-500">
+            Click any calendar day below to inspect historical progress
           </span>
         </div>
 
-        {/* Dynamic Codebase Split by Repository Folder */}
-        <div className="mt-7 border-t border-slate-800 pt-7">
-          <div className="mb-3.5 flex items-center justify-between gap-3">
-            <h2 className="font-display text-sm font-bold tracking-wide text-slate-200 uppercase">
-              Codebase Breakdown by Folder ({linesOfCode.toLocaleString('en-US')} lines)
-            </h2>
+        {/* Minimal Codebase Split */}
+        <div className="mt-6 border-t border-white/[0.07] pt-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2.5">
+              <h2 className="font-display text-sm font-semibold text-slate-200">
+                Codebase Breakdown
+              </h2>
+              <span className="font-mono text-xs text-slate-500 tabular-nums">
+                {modules.length} folders
+              </span>
+            </div>
+
             {selectedModule && (
               <button
                 type="button"
                 onClick={() => onSelectModule(null)}
-                className="text-xs font-semibold text-[#22D3EE] hover:underline"
+                className="text-xs font-medium text-[#38BDF8] hover:underline"
               >
-                Clear folder filter
+                Clear filter
               </button>
             )}
           </div>
 
           {modules.length === 0 ? (
-            <div className="rounded-xl border border-slate-800 bg-[#172033]/50 px-5 py-6 text-center text-sm text-slate-400">
-              No source code files existed yet on this date.
+            <div className="py-4 text-center text-sm text-slate-500">
+              No source files existed on this date.
             </div>
           ) : (
             <>
-              <div className="flex h-3.5 w-full gap-0.5 overflow-hidden rounded-full bg-[#172033]">
+              <div className="flex h-4 w-full gap-0.5 overflow-hidden rounded-[5px] bg-white/[0.05] p-0.5">
                 {modules.map((mod) => {
                   const isSelected = selectedModule === mod.id;
                   const isDimmed = selectedModule !== null && !isSelected;
@@ -306,12 +413,12 @@ export function PortwatchProgressBar({
                       key={mod.id}
                       type="button"
                       onClick={() => onSelectModule(isSelected ? null : mod.id)}
-                      title={`${mod.label}: ${mod.linesOfCode.toLocaleString('en-US')} lines (${mod.sharePercent.toFixed(1)}% of current code)`}
+                      title={`${mod.label}: ${mod.linesOfCode.toLocaleString('en-US')} lines (${mod.sharePercent.toFixed(1)}%)`}
                       style={{
                         width: `${Math.max(1.5, mod.sharePercent)}%`,
                         backgroundColor: mod.colorHex,
                       }}
-                      className={`h-full transition-opacity ${
+                      className={`h-full rounded-[2px] transition-opacity ${
                         isDimmed ? 'opacity-25 hover:opacity-75' : 'opacity-100'
                       }`}
                     />
@@ -319,55 +426,30 @@ export function PortwatchProgressBar({
                 })}
               </div>
 
-              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="mt-3.5 grid grid-cols-2 gap-x-6 gap-y-2.5 lg:grid-cols-4">
                 {modules.map((mod) => {
                   const isSelected = selectedModule === mod.id;
-                  const contributionPts = (
-                    (mod.linesOfCode / targetLoc) *
-                    100
-                  ).toFixed(2);
-
                   return (
                     <button
                       key={mod.id}
                       type="button"
                       onClick={() => onSelectModule(isSelected ? null : mod.id)}
-                      className={`rounded-xl border p-4 text-left transition-colors ${
+                      className={`flex items-center justify-between gap-2 rounded-[6px] px-2.5 py-2 text-left transition-colors ${
                         isSelected
-                          ? 'border-[#22D3EE] bg-[#172033]'
-                          : 'border-slate-800 bg-[#141c2e] hover:border-slate-700 hover:bg-[#172033]'
+                          ? 'bg-white/[0.08] text-white'
+                          : 'text-slate-300 hover:bg-white/[0.04]'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-2 text-sm font-bold text-white truncate">
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-xs"
-                            style={{ backgroundColor: mod.colorHex }}
-                          />
-                          <span className="truncate">{mod.label}</span>
-                        </span>
-                        <span className="font-mono text-xs font-semibold text-[#00F5A0] tabular-nums shrink-0">
-                          +{contributionPts}%
-                        </span>
-                      </div>
-
-                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                        <div
-                          className="h-full rounded-full"
-                          style={{
-                            width: `${Math.max(3, mod.sharePercent)}%`,
-                            backgroundColor: mod.colorHex,
-                          }}
+                      <span className="flex items-center gap-2 text-xs font-medium truncate">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-[2px]"
+                          style={{ backgroundColor: mod.colorHex }}
                         />
-                      </div>
-
-                      <div className="mt-2.5 flex items-center justify-between gap-2 font-mono text-xs text-slate-300 tabular-nums">
-                        <span>{mod.linesOfCode.toLocaleString('en-US')} lines</span>
-                        <span className="text-slate-400">
-                          {mod.fileCount} {mod.fileCount === 1 ? 'file' : 'files'} ·{' '}
-                          {mod.sharePercent.toFixed(0)}%
-                        </span>
-                      </div>
+                        <span className="truncate">{mod.label}</span>
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
+                        {mod.linesOfCode.toLocaleString('en-US')}
+                      </span>
                     </button>
                   );
                 })}

@@ -13,6 +13,8 @@ export interface RepoSummary {
   commitCount: number;
   fileCount: number;
   linesOfCode: number;
+  linesAdded: number;
+  linesDeleted: number;
   typescriptBytes: number;
   totalCodeBytes: number;
 }
@@ -31,6 +33,8 @@ export interface DailyProgressSnapshot {
   dateKey: string;
   cumulativeCommits: number;
   linesOfCode: number;
+  linesAdded: number;
+  linesDeleted: number;
   codeFileCount: number;
   repoUsed: RepoKey;
   modules: ModuleGroup[];
@@ -48,6 +52,8 @@ export interface CommitItem {
   dateKey: string; // YYYY-MM-DD
   htmlUrl: string;
   moduleId: string;
+  additions: number;
+  deletions: number;
 }
 
 export interface RepoFileEntry {
@@ -69,8 +75,8 @@ export interface TrackerApiResponse {
   errorMessage?: string;
   targets: {
     targetCommits: number; // 1000 commits = 100%
-    targetLoc: number; // 700000 LOC = 100% (same ratio as 1000 commits)
-    locPerCommitRatio: number; // 700 LOC per commit equivalent
+    targetLoc: number; // 1000000 LOC = 100% (same ratio as 1000 commits)
+    locPerCommitRatio: number; // 1000 LOC per commit equivalent
   };
   repos: {
     ura: RepoSummary;
@@ -81,6 +87,8 @@ export interface TrackerApiResponse {
     activeDays: number;
     latestCodeFiles: number;
     totalLinesOfCode: number;
+    totalLinesAdded: number;
+    totalLinesDeleted: number;
     uraLinesOfCode: number;
     locGrowth: number;
     newFilesInGratest: number;

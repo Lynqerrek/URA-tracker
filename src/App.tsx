@@ -48,7 +48,9 @@ export default function App() {
 
   useEffect(() => {
     loadTrackerData(false, null)
-      .then((payload) => setData(payload))
+      .then((payload) => {
+        setData(payload);
+      })
       .catch((err) => {
         setError(err instanceof Error ? err.message : 'Unable to reach GitHub API');
       })
@@ -61,6 +63,8 @@ export default function App() {
     if (!selectedDateKey) {
       return {
         linesOfCode: data.totals.totalLinesOfCode,
+        linesAdded: data.totals.totalLinesAdded ?? 0,
+        linesDeleted: data.totals.totalLinesDeleted ?? 0,
         commitCount: data.totals.combinedCommits,
         codeFileCount: data.totals.latestCodeFiles,
         modules: data.modules,
@@ -74,6 +78,8 @@ export default function App() {
     if (matchingDates.length === 0) {
       return {
         linesOfCode: 0,
+        linesAdded: 0,
+        linesDeleted: 0,
         commitCount: 0,
         codeFileCount: 0,
         modules: [] as ModuleGroup[],
@@ -86,6 +92,8 @@ export default function App() {
 
     return {
       linesOfCode: snapshot.linesOfCode,
+      linesAdded: snapshot.linesAdded ?? 0,
+      linesDeleted: snapshot.linesDeleted ?? 0,
       commitCount: snapshot.cumulativeCommits,
       codeFileCount: snapshot.codeFileCount,
       modules: snapshot.modules,
@@ -94,16 +102,16 @@ export default function App() {
   }, [data, selectedDateKey]);
 
   return (
-    <div className="min-h-screen bg-[#090D16] text-slate-100 selection:bg-[#00F5A0] selection:text-slate-950">
+    <div className="min-h-screen bg-[#07090F] text-slate-100 selection:bg-[#00F5A0] selection:text-slate-950">
       <TopBar
         syncing={syncing}
         onSync={() => fetchSummary(true)}
         liveDemoUrl={data?.liveDemoUrl ?? 'https://lynqerrek.github.io/gratest/'}
       />
 
-      <main className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+      <main className="mx-auto w-full max-w-[1640px] space-y-5 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         {error && (
-          <div className="flex flex-col justify-between gap-3 rounded-2xl border border-red-800/70 bg-red-950/50 px-5 py-4 sm:flex-row sm:items-center">
+          <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-red-500/30 bg-red-950/40 px-5 py-3.5 sm:flex-row sm:items-center">
             <div className="text-sm text-red-200">
               <strong className="font-semibold text-white">GitHub sync warning:</strong>{' '}
               {error}
@@ -111,7 +119,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => fetchSummary(true)}
-              className="min-h-[38px] rounded-xl bg-red-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-600 shrink-0"
+              className="min-h-[36px] rounded-[6px] bg-red-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-500 shrink-0"
             >
               Retry Sync
             </button>
@@ -119,9 +127,10 @@ export default function App() {
         )}
 
         {loading ? (
-          <div className="space-y-6">
-            <div className="h-80 animate-pulse rounded-2xl border border-slate-800 bg-[#101726]" />
-            <div className="h-64 animate-pulse rounded-2xl border border-slate-800 bg-[#101726]" />
+          <div className="space-y-5">
+            <div className="h-[440px] animate-pulse rounded-[14px] border border-white/[0.06] bg-[#0D1017]" />
+            <div className="h-40 animate-pulse rounded-[14px] border border-white/[0.06] bg-[#0D1017]" />
+            <div className="h-80 animate-pulse rounded-[14px] border border-white/[0.06] bg-[#0D1017]" />
           </div>
         ) : (
           data &&
@@ -129,10 +138,11 @@ export default function App() {
             <>
               <PortwatchProgressBar
                 linesOfCode={activeView.linesOfCode}
+                linesAdded={activeView.linesAdded}
+                linesDeleted={activeView.linesDeleted}
                 targetLoc={data.targets.targetLoc}
                 locPerCommitRatio={data.targets.locPerCommitRatio}
                 commitCount={activeView.commitCount}
-                targetCommits={data.targets.targetCommits}
                 codeFileCount={activeView.codeFileCount}
                 liveDemoUrl={data.liveDemoUrl}
                 modules={activeView.modules}
@@ -142,95 +152,137 @@ export default function App() {
                 onResetToLatest={() => setSelectedDateKey(null)}
               />
 
+              {/* Minimal Repository Lineage Split */}
+              <section id="repositories" className="scroll-mt-20">
+                <div className="minimal-panel grid grid-cols-1 divide-y divide-white/[0.07] rounded-[14px] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+                  <div className="flex flex-col justify-between p-5 sm:p-6">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
+                          <span className="h-2 w-2 rounded-[2px] bg-indigo-400" />
+                          <span>Original Repository</span>
+                        </div>
+                        <h3 className="mt-1 font-display text-base font-bold text-white">
+                          {data.repos.ura.name}
+                        </h3>
+                      </div>
+                      <a
+                        href={data.repos.ura.htmlUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-400 transition-colors hover:text-white shrink-0"
+                      >
+                        <span>GitHub</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+
+                    <div className="mt-4 grid grid-cols-2 gap-4 border-t border-white/[0.06] pt-3.5 sm:grid-cols-4">
+                      <div>
+                        <div className="font-display text-lg font-semibold text-white tabular-nums">
+                          {data.repos.ura.commitCount}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">Commits</div>
+                      </div>
+                      <div>
+                        <div className="font-display text-lg font-semibold text-white tabular-nums">
+                          {data.repos.ura.linesOfCode.toLocaleString('en-US')}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] tabular-nums">
+                          <span className="text-[#00F5A0]">
+                            +{(data.repos.ura.linesAdded ?? 0).toLocaleString('en-US')}
+                          </span>{' '}
+                          <span className="text-[#FB7185]">
+                            -{(data.repos.ura.linesDeleted ?? 0).toLocaleString('en-US')}
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-display text-lg font-semibold text-white tabular-nums">
+                          {data.repos.ura.fileCount}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">Files</div>
+                      </div>
+                      <div>
+                        <div className="font-mono text-[11px] text-slate-300 tabular-nums leading-snug">
+                          {formatDate(data.repos.ura.createdAt)}
+                          <br />
+                          <span className="text-slate-500">
+                            {formatDate(data.repos.ura.pushedAt)}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">Window</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col justify-between p-5 sm:p-6">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
+                          <span className="h-2 w-2 rounded-[2px] bg-[#00F5A0]" />
+                          <span>Active Continuation</span>
+                          <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
+                          <span className="font-mono text-slate-300">HEAD</span>
+                        </div>
+                        <h3 className="mt-1 font-display text-base font-bold text-white">
+                          {data.repos.gratest.name}
+                        </h3>
+                      </div>
+                      <a
+                        href={data.repos.gratest.htmlUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-400 transition-colors hover:text-white shrink-0"
+                      >
+                        <span>GitHub</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+
+                    <div className="mt-4 grid grid-cols-2 gap-4 border-t border-white/[0.06] pt-3.5 sm:grid-cols-4">
+                      <div>
+                        <div className="font-display text-lg font-semibold text-white tabular-nums">
+                          {data.repos.gratest.commitCount}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">Commits</div>
+                      </div>
+                      <div>
+                        <div className="font-display text-lg font-semibold text-white tabular-nums">
+                          {data.repos.gratest.linesOfCode.toLocaleString('en-US')}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] tabular-nums">
+                          <span className="text-[#00F5A0]">
+                            +{(data.repos.gratest.linesAdded ?? 0).toLocaleString('en-US')}
+                          </span>{' '}
+                          <span className="text-[#FB7185]">
+                            -{(data.repos.gratest.linesDeleted ?? 0).toLocaleString('en-US')}
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-display text-lg font-semibold text-white tabular-nums">
+                          {data.repos.gratest.fileCount}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">Files</div>
+                      </div>
+                      <div>
+                        <div className="font-mono text-[11px] text-slate-300 tabular-nums leading-snug">
+                          {formatDate(data.repos.gratest.pushedAt)}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">Updated</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
               <ContributionHeatmap
                 commits={data.commits}
                 modules={data.modules}
                 selectedDateKey={selectedDateKey}
                 onSelectDate={setSelectedDateKey}
               />
-
-              {/* Repository Comparison */}
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#101726] p-6">
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <div className="flex items-center gap-2 text-xs font-bold text-indigo-300">
-                        <span className="h-2.5 w-2.5 rounded-xs bg-indigo-400" />
-                        <span>Repository 1 · Original</span>
-                      </div>
-                      <h3 className="mt-1.5 font-display text-lg font-bold text-white">
-                        {data.repos.ura.name}
-                      </h3>
-                    </div>
-                    <a
-                      href={data.repos.ura.htmlUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-slate-300 hover:text-white shrink-0"
-                    >
-                      <span>GitHub</span>
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  </div>
-
-                  <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-800 pt-4 font-mono text-xs text-slate-300 tabular-nums">
-                    <span className="font-bold text-white">
-                      {data.repos.ura.commitCount} commits
-                    </span>
-                    <span className="text-slate-600">·</span>
-                    <span>{data.repos.ura.linesOfCode.toLocaleString('en-US')} lines</span>
-                    <span className="text-slate-600">·</span>
-                    <span>{data.repos.ura.fileCount} source files</span>
-                    <span className="text-slate-600">·</span>
-                    <span className="text-slate-400">
-                      {formatDate(data.repos.ura.createdAt)} –{' '}
-                      {formatDate(data.repos.ura.pushedAt)}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#101726] p-6">
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <div className="flex items-center gap-2 text-xs font-bold text-[#00F5A0]">
-                        <span className="h-2.5 w-2.5 rounded-xs bg-[#00F5A0]" />
-                        <span>Repository 2 · Active</span>
-                        <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
-                        <span className="font-mono text-sky-300">Current HEAD</span>
-                      </div>
-                      <h3 className="mt-1.5 font-display text-lg font-bold text-white">
-                        {data.repos.gratest.name}
-                      </h3>
-                    </div>
-                    <a
-                      href={data.repos.gratest.htmlUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-slate-300 hover:text-white shrink-0"
-                    >
-                      <span>GitHub</span>
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  </div>
-
-                  <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-800 pt-4 font-mono text-xs text-slate-300 tabular-nums">
-                    <span className="font-bold text-white">
-                      {data.repos.gratest.commitCount} commits
-                    </span>
-                    <span className="text-slate-600">·</span>
-                    <span>
-                      {data.repos.gratest.linesOfCode.toLocaleString('en-US')} lines (+
-                      {data.totals.locGrowth.toLocaleString('en-US')})
-                    </span>
-                    <span className="text-slate-600">·</span>
-                    <span>{data.repos.gratest.fileCount} source files</span>
-                    <span className="text-slate-600">·</span>
-                    <span className="text-slate-400">
-                      Updated {formatDate(data.repos.gratest.pushedAt)}
-                    </span>
-                  </div>
-                </div>
-              </div>
 
               <CommitLedger
                 commits={activeView.commitsUpToDate}
