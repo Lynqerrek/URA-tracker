@@ -156,10 +156,13 @@ export function ContributionHeatmap({
       return getGreenIntensity(dayCommits.length);
     }
     if (colorMode === 'repo') {
+      const hasMain = dayCommits.some((c) => c.repo === 'main-game');
       const hasGratest = dayCommits.some((c) => c.repo === 'gratest');
       const hasUra = dayCommits.some((c) => c.repo === 'ura');
-      if (hasGratest && hasUra) return '#00F5A0';
-      return hasGratest ? '#38BDF8' : '#818CF8';
+      if (hasMain) return '#00F5A0';
+      if (hasGratest) return '#38BDF8';
+      if (hasUra) return '#818CF8';
+      return '#00F5A0';
     }
     return moduleMap.get(dayCommits[0].moduleId)?.colorHex ?? '#00F5A0';
   };
@@ -323,16 +326,16 @@ export function ContributionHeatmap({
             {colorMode === 'repo' && (
               <>
                 <div className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-[2px] bg-[#818CF8]" />
-                  <span>URA</span>
+                  <span className="h-2 w-2 rounded-[2px] bg-[#00F5A0]" />
+                  <span className="font-medium text-slate-200">Main Game</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-[2px] bg-[#38BDF8]" />
                   <span>gratest</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-[2px] bg-[#00F5A0]" />
-                  <span>Both</span>
+                  <span className="h-2 w-2 rounded-[2px] bg-[#818CF8]" />
+                  <span>URA</span>
                 </div>
               </>
             )}

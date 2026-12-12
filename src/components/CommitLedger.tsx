@@ -8,8 +8,9 @@ interface CommitLedgerProps {
   modules: ModuleGroup[];
   selectedModule: string | null;
   onSelectModule: (id: string | null) => void;
-  uraCommitCount: number;
+  mainGameCommitCount: number;
   gratestCommitCount: number;
+  uraCommitCount: number;
 }
 
 type ViewTab = 'commits' | 'files';
@@ -20,8 +21,9 @@ export function CommitLedger({
   modules,
   selectedModule,
   onSelectModule,
-  uraCommitCount,
+  mainGameCommitCount,
   gratestCommitCount,
+  uraCommitCount,
 }: CommitLedgerProps) {
   const [activeTab, setActiveTab] = useState<ViewTab>('files');
   const [searchQuery, setSearchQuery] = useState('');
@@ -82,14 +84,18 @@ export function CommitLedger({
                 {files.length}
               </span>{' '}
               source files ·{' '}
-              <span className="font-mono text-slate-200 tabular-nums">
-                {uraCommitCount}
+              <span className="font-mono font-medium text-[#00F5A0] tabular-nums">
+                {mainGameCommitCount}
               </span>{' '}
-              URA +{' '}
-              <span className="font-mono text-slate-200 tabular-nums">
+              main-game +{' '}
+              <span className="font-mono font-medium text-[#38BDF8] tabular-nums">
                 {gratestCommitCount}
               </span>{' '}
-              gratest commits
+              gratest +{' '}
+              <span className="font-mono font-medium text-[#818CF8] tabular-nums">
+                {uraCommitCount}
+              </span>{' '}
+              URA commits
             </p>
           </div>
 
@@ -169,8 +175,9 @@ export function CommitLedger({
                 {(
                   [
                     { key: 'all', label: 'All' },
-                    { key: 'ura', label: 'URA' },
+                    { key: 'main-game', label: 'Main Game' },
                     { key: 'gratest', label: 'gratest' },
+                    { key: 'ura', label: 'URA' },
                   ] as const
                 ).map((item) => (
                   <button
@@ -221,23 +228,27 @@ export function CommitLedger({
                     <tr className="border-b border-white/[0.08] font-mono text-[11px] font-medium tracking-wider text-slate-500 uppercase">
                       <th className="py-3 pr-3">Folder</th>
                       <th className="px-3 py-3">File Path</th>
-                      <th className="px-3 py-3">Status</th>
+                      <th className="px-3 py-3">Provenance / Status</th>
                       <th className="py-3 pl-3 text-right">LOC</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.05]">
                     {displayedFiles.map((file) => {
                       const mod = moduleMap.get(file.moduleId);
-                      const statusLabel = file.addedInGratest
-                        ? 'Added'
-                        : file.modifiedSinceUra
-                          ? 'Updated'
-                          : 'URA Base';
-                      const statusColor = file.addedInGratest
-                        ? 'text-[#00F5A0]'
-                        : file.modifiedSinceUra
+                      const statusLabel = file.addedInMainGame
+                        ? 'New in Main Game'
+                        : file.modifiedSinceGratest
+                          ? 'Updated in Main'
+                          : file.addedInGratest
+                            ? 'From gratest'
+                            : 'URA Base';
+                      const statusColor = file.addedInMainGame
+                        ? 'text-[#00F5A0] font-semibold'
+                        : file.modifiedSinceGratest
                           ? 'text-[#38BDF8]'
-                          : 'text-slate-500';
+                          : file.addedInGratest
+                            ? 'text-indigo-300'
+                            : 'text-slate-500';
 
                       return (
                         <tr
@@ -320,8 +331,20 @@ export function CommitLedger({
                         <td className="max-w-lg px-3 py-2.5 font-medium leading-snug text-slate-200">
                           <span className="line-clamp-2">{commit.headline}</span>
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-xs text-slate-400 whitespace-nowrap align-top">
-                          {commit.repo === 'ura' ? 'URA' : 'gratest'}
+                        <td className="px-3 py-2.5 font-mono text-xs whitespace-nowrap align-top">
+                          {commit.repo === 'main-game' ? (
+                            <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#00F5A0]/30 bg-[#00F5A0]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#00F5A0]">
+                              Main Game
+                            </span>
+                          ) : commit.repo === 'gratest' ? (
+                            <span className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-medium text-sky-300">
+                              gratest
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-[4px] border border-indigo-500/25 bg-indigo-500/10 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300">
+                              URA
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-2.5 text-right font-mono text-xs whitespace-nowrap tabular-nums align-top">
                           <span className="text-[#00F5A0]">

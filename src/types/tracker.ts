@@ -1,4 +1,4 @@
-export type RepoKey = 'ura' | 'gratest';
+export type RepoKey = 'main-game' | 'gratest' | 'ura';
 
 export interface RepoSummary {
   key: RepoKey;
@@ -17,6 +17,8 @@ export interface RepoSummary {
   linesDeleted: number;
   typescriptBytes: number;
   totalCodeBytes: number;
+  isMainRepo?: boolean;
+  role?: string;
 }
 
 export interface ModuleGroup {
@@ -62,8 +64,11 @@ export interface RepoFileEntry {
   linesOfCode: number;
   repo: RepoKey;
   moduleId: string;
-  addedInGratest: boolean;
-  modifiedSinceUra: boolean;
+  addedInMainGame: boolean;
+  carriedFromGratest: boolean;
+  modifiedSinceGratest: boolean;
+  addedInGratest?: boolean;
+  modifiedSinceUra?: boolean;
 }
 
 export interface RateLimitInfo {
@@ -87,9 +92,11 @@ export interface TrackerApiResponse {
     targetLoc: number; // 1000000 LOC = 100% (same ratio as 1000 commits)
     locPerCommitRatio: number; // 1000 LOC per commit equivalent
   };
+  mainRepoKey: RepoKey;
   repos: {
-    ura: RepoSummary;
+    mainGame: RepoSummary;
     gratest: RepoSummary;
+    ura: RepoSummary;
   };
   totals: {
     combinedCommits: number;
@@ -98,9 +105,12 @@ export interface TrackerApiResponse {
     totalLinesOfCode: number;
     totalLinesAdded: number;
     totalLinesDeleted: number;
+    mainGameLinesOfCode: number;
+    gratestLinesOfCode: number;
     uraLinesOfCode: number;
     locGrowth: number;
-    newFilesInGratest: number;
+    newFilesInMainGame: number;
+    newFilesInGratest?: number;
     latestTypescriptBytes: number;
     firstCommitDate: string;
     latestCommitDate: string;

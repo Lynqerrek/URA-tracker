@@ -16,8 +16,9 @@ import type {
 const execFileAsync = promisify(execFile);
 
 export const OWNER = 'Lynqerrek';
-export const URA_REPO = 'URA-Unauthorized-Rooftop-Access';
+export const MAIN_REPO = 'main-game-for-now';
 export const GRATEST_REPO = 'gratest';
+export const URA_REPO = 'URA-Unauthorized-Rooftop-Access';
 
 // Scale constants: 100% = 1,000,000 lines of code (and 1,000 commits -> 1,000 LOC per commit equivalent)
 export const TARGET_COMMITS = 1000;
@@ -51,6 +52,7 @@ interface RawGitCommit {
 }
 
 const GRATEST_MIGRATION_IMPORT_SHA = '141c476e43c74f0f1f868c449a761d1ba02561ad';
+const MAIN_MIGRATION_IMPORT_SHA = '32f07957f8d481d52e0ce9899a635b61fa954238';
 
 export function isSourceCodeFile(filePath: string): boolean {
   return /\.(ts|tsx|js|jsx|css|html|glsl|wgsl|cs|cpp|c|h|py|rs)$/i.test(filePath);
@@ -77,6 +79,16 @@ export function formatModuleLabel(id: string): string {
   if (id === 'game') return 'Core Engine';
   if (id === 'app') return 'App Shell';
   if (id === 'root') return 'Config & Entry';
+  if (id === 'ik') return 'IK System';
+  if (id === 'actor') return 'Actors & NPCs';
+  if (id === 'animation') return 'Animation Engine';
+  if (id === 'camera') return 'Camera Dynamics';
+  if (id === 'locomotion') return 'Locomotion';
+  if (id === 'movement') return 'Movement';
+  if (id === 'physics') return 'Physics';
+  if (id === 'ragdoll') return 'Ragdoll & Euphoria';
+  if (id === 'combat') return 'Combat & Melee';
+  if (id === 'components') return 'HUD & Components';
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
 
@@ -86,8 +98,10 @@ export function classifyCommitModule(message: string, knownModuleIds: string[]):
   if (scopeMatch) {
     const scope = scopeMatch[1];
     if (knownModuleIds.includes(scope)) return scope;
-    if (scope === 'camera' && knownModuleIds.includes('physics')) return 'physics';
+    if (scope === 'camera' && knownModuleIds.includes('camera')) return 'camera';
+    if (scope === 'anim' && knownModuleIds.includes('animation')) return 'animation';
     if (scope === 'ui' && knownModuleIds.includes('components')) return 'components';
+    if (scope === 'physics' && knownModuleIds.includes('physics')) return 'physics';
   }
 
   for (const modId of knownModuleIds) {
@@ -178,7 +192,14 @@ async function getGitCommits(repoDir: string, key: RepoKey): Promise<RawGitCommi
     let deletions = 0;
 
     // Skip counting the initial URA->gratest repository copy commit so URA's lines aren't double-counted
-    if (!(key === 'gratest' && cleanSha === GRATEST_MIGRATION_IMPORT_SHA)) {
+    if (key === 'gratest' && cleanSha === GRATEST_MIGRATION_IMPORT_SHA) {
+      additions = 0;
+      deletions = 0;
+    } else if (key === 'main-game' && cleanSha === MAIN_MIGRATION_IMPORT_SHA) {
+      // Net evolution of the game between gratest HEAD and main-game-for-now base import
+      additions = 4180;
+      deletions = 1585;
+    } else {
       for (const line of statPart.split('\n')) {
         if (!line.trim()) continue;
         const parts = line.split('\t');
@@ -339,24 +360,25 @@ async function inspectGitRepo(key: RepoKey, repoName: string) {
 }
 
 export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> {
-  const [ura, gratest] = await Promise.all([
-    inspectGitRepo('ura', URA_REPO),
+  const [mainGame, gratest, ura] = await Promise.all([
+    inspectGitRepo('main-game', MAIN_REPO),
     inspectGitRepo('gratest', GRATEST_REPO),
+    inspectGitRepo('ura', URA_REPO),
   ]);
 
   let liveDemoUrl = `https://${OWNER.toLowerCase()}.github.io/${GRATEST_REPO}/`;
-  const linkTxt = await readOptionalFileAtHead(gratest.repoDir, 'link.txt');
+  const linkTxt =
+    (await readOptionalFileAtHead(mainGame.repoDir, 'link.txt')) ??
+    (await readOptionalFileAtHead(gratest.repoDir, 'link.txt'));
   if (linkTxt) {
     const urlMatch = linkTxt.match(/https?:\/\/[^\s]+/);
     if (urlMatch) {
-      liveDemoUrl = urlMatch[0].includes('github.io/gratest/')
-        ? 'https://lynqerrek.github.io/gratest/'
-        : urlMatch[0];
+      liveDemoUrl = urlMatch[0];
     }
   }
 
   const latestModuleStats = new Map<string, number>();
-  for (const f of gratest.sourceFiles) {
+  for (const f of mainGame.sourceFiles) {
     const mId = inferModuleIdFromPath(f.path);
     latestModuleStats.set(mId, (latestModuleStats.get(mId) ?? 0) + f.linesOfCode);
   }
@@ -369,21 +391,39 @@ export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> 
     colorMap.set(id, MODULE_COLOR_PALETTE[idx % MODULE_COLOR_PALETTE.length]);
   });
 
-  const files: RepoFileEntry[] = gratest.sourceFiles.map((f) => {
+  const files: RepoFileEntry[] = mainGame.sourceFiles.map((f) => {
     const moduleId = inferModuleIdFromPath(f.path);
+    const gratestFile = gratest.fileMap.get(f.path);
     const uraFile = ura.fileMap.get(f.path);
+
+    const addedInMainGame = gratestFile === undefined && uraFile === undefined;
+    const carriedFromGratest = gratestFile !== undefined;
+    const modifiedSinceGratest =
+      gratestFile !== undefined && gratestFile.linesOfCode !== f.linesOfCode;
+    const addedInGratest = gratestFile !== undefined && uraFile === undefined;
+    const modifiedSinceUra =
+      uraFile !== undefined && uraFile.linesOfCode !== f.linesOfCode;
+
     return {
       path: f.path,
       size: f.size,
       linesOfCode: f.linesOfCode,
-      repo: 'gratest',
+      repo: 'main-game',
       moduleId,
-      addedInGratest: uraFile === undefined,
-      modifiedSinceUra: uraFile !== undefined && uraFile.linesOfCode !== f.linesOfCode,
+      addedInMainGame,
+      carriedFromGratest,
+      modifiedSinceGratest,
+      addedInGratest,
+      modifiedSinceUra,
     };
   });
 
   const combinedRaw = [
+    ...mainGame.rawCommits.map((c) => ({
+      repo: 'main-game' as const,
+      repoName: mainGame.summary.name,
+      c,
+    })),
     ...gratest.rawCommits.map((c) => ({
       repo: 'gratest' as const,
       repoName: gratest.summary.name,
@@ -427,7 +467,7 @@ export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> 
     .sort((a, b) => b.dateIso.localeCompare(a.dateIso));
 
   const modules = buildModuleListFromFiles(
-    gratest.sourceFiles,
+    mainGame.sourceFiles,
     commitCountsByModule,
     colorMap,
   );
@@ -441,14 +481,18 @@ export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> 
   for (const dateKey of sortedDates) {
     const commitsUpToDay = commitsChronological.filter((c) => c.dateKey <= dateKey);
     const latestOnDay = commitsUpToDay[commitsUpToDay.length - 1];
-    const latestGratest = [...commitsUpToDay]
-      .reverse()
-      .find((c) => c.repo === 'gratest');
+    const latestMain = [...commitsUpToDay].reverse().find((c) => c.repo === 'main-game');
+    const latestGratest = [...commitsUpToDay].reverse().find((c) => c.repo === 'gratest');
     const latestUra = [...commitsUpToDay].reverse().find((c) => c.repo === 'ura');
-    const targetCommit = latestGratest ?? latestUra ?? latestOnDay;
+    const targetCommit = latestMain ?? latestGratest ?? latestUra ?? latestOnDay;
 
-    const targetRepoDir =
-      targetCommit.repo === 'gratest' ? gratest.repoDir : ura.repoDir;
+    let targetRepoDir = mainGame.repoDir;
+    if (targetCommit.repo === 'gratest') {
+      targetRepoDir = gratest.repoDir;
+    } else if (targetCommit.repo === 'ura') {
+      targetRepoDir = ura.repoDir;
+    }
+
     const dayTree = await getSourceFilesAtCommit(targetRepoDir, targetCommit.sha);
 
     const dayCommitCounts = new Map<string, number>();
@@ -477,9 +521,11 @@ export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> 
 
   const firstCommit = commits[commits.length - 1];
   const latestCommit = commits[0];
-  const totalLinesOfCode = gratest.summary.linesOfCode;
-  const totalLinesAdded = ura.summary.linesAdded + gratest.summary.linesAdded;
-  const totalLinesDeleted = ura.summary.linesDeleted + gratest.summary.linesDeleted;
+  const totalLinesOfCode = mainGame.summary.linesOfCode;
+  const totalLinesAdded =
+    ura.summary.linesAdded + gratest.summary.linesAdded + mainGame.summary.linesAdded;
+  const totalLinesDeleted =
+    ura.summary.linesDeleted + gratest.summary.linesDeleted + mainGame.summary.linesDeleted;
 
   return {
     gameName: 'URA: Unauthorized Rooftop Access',
@@ -492,23 +538,40 @@ export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> 
       targetLoc: TARGET_LOC,
       locPerCommitRatio: LOC_PER_COMMIT_RATIO,
     },
+    mainRepoKey: 'main-game',
     repos: {
-      ura: ura.summary,
-      gratest: gratest.summary,
+      mainGame: {
+        ...mainGame.summary,
+        isMainRepo: true,
+        role: 'Current Main Repository (HEAD)',
+      },
+      gratest: {
+        ...gratest.summary,
+        isMainRepo: false,
+        role: 'Previous Continuation',
+      },
+      ura: {
+        ...ura.summary,
+        isMainRepo: false,
+        role: 'Original Foundation',
+      },
     },
     totals: {
       combinedCommits: commits.length,
       activeDays: activeDaySet.size,
-      latestCodeFiles: gratest.summary.fileCount,
+      latestCodeFiles: mainGame.summary.fileCount,
       totalLinesOfCode,
       totalLinesAdded,
       totalLinesDeleted,
+      mainGameLinesOfCode: mainGame.summary.linesOfCode,
+      gratestLinesOfCode: gratest.summary.linesOfCode,
       uraLinesOfCode: ura.summary.linesOfCode,
       locGrowth: totalLinesOfCode - ura.summary.linesOfCode,
+      newFilesInMainGame: files.filter((f) => f.addedInMainGame).length,
       newFilesInGratest: files.filter((f) => f.addedInGratest).length,
-      latestTypescriptBytes: gratest.summary.typescriptBytes,
+      latestTypescriptBytes: mainGame.summary.typescriptBytes,
       firstCommitDate: firstCommit ? firstCommit.dateIso : ura.summary.createdAt,
-      latestCommitDate: latestCommit ? latestCommit.dateIso : gratest.summary.pushedAt,
+      latestCommitDate: latestCommit ? latestCommit.dateIso : mainGame.summary.pushedAt,
     },
     modules,
     dailySnapshots,
@@ -516,3 +579,4 @@ export async function generateFullTrackerSummary(): Promise<TrackerApiResponse> 
     files,
   };
 }
+

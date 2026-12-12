@@ -230,95 +230,130 @@ export default function App() {
                 onResetToLatest={() => setSelectedDateKey(null)}
               />
 
-              {/* Minimal Repository Lineage Split */}
-              <section id="repositories" className="scroll-mt-20">
-                <div className="minimal-panel grid grid-cols-1 divide-y divide-white/[0.07] rounded-[14px] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
-                  <div className="flex flex-col justify-between p-5 sm:p-6">
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
-                          <span className="h-2 w-2 rounded-[2px] bg-indigo-400" />
-                          <span>Original Repository</span>
+              {/* Repository Lineage: Main Active Repo + Tracked Legacy Repos */}
+              <section id="repositories" className="scroll-mt-20 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
+                    <span>Project Repositories</span>
+                    <span aria-hidden="true" className="text-white/20">·</span>
+                    <span className="text-slate-300">
+                      Primary:{' '}
+                      <strong className="text-[#00F5A0] font-mono">
+                        {data.repos.mainGame.name}
+                      </strong>
+                    </span>
+                    <span aria-hidden="true" className="text-white/20">·</span>
+                    <span>2 Tracked Predecessors</span>
+                  </div>
+                  <div className="hidden sm:flex items-center gap-2 text-xs font-mono text-slate-400">
+                    <span className="text-indigo-400">URA</span>
+                    <ArrowRight className="h-3 w-3 text-slate-600" />
+                    <span className="text-sky-400">gratest</span>
+                    <ArrowRight className="h-3 w-3 text-slate-600" />
+                    <span className="text-[#00F5A0] font-semibold">main-game-for-now</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-3">
+                  {/* Card 1: Current Main Repo (main-game-for-now) */}
+                  <div className="minimal-panel relative flex flex-col justify-between rounded-[14px] p-5 sm:p-6 border-[#00F5A0]/30 bg-gradient-to-b from-[#00F5A0]/[0.06] via-[#0D1017] to-[#0D1017] lg:col-span-1 shadow-lg shadow-[#00F5A0]/5">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-[#00F5A0]">
+                          <span className="relative flex h-2 w-2">
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#00F5A0] opacity-75" />
+                            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#00F5A0]" />
+                          </span>
+                          <span>CURRENT MAIN REPO</span>
+                          <span className="rounded bg-[#00F5A0]/15 px-1.5 py-0.5 font-mono text-[10px] text-[#00F5A0]">
+                            HEAD
+                          </span>
                         </div>
-                        <h3 className="mt-1 font-display text-base font-bold text-white">
-                          {data.repos.ura.name}
-                        </h3>
+                        <a
+                          href={data.repos.mainGame.htmlUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 font-mono text-xs text-[#00F5A0] transition-colors hover:text-white shrink-0"
+                        >
+                          <span>GitHub</span>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
                       </div>
-                      <a
-                        href={data.repos.ura.htmlUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-400 transition-colors hover:text-white shrink-0"
-                      >
-                        <span>GitHub</span>
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
+
+                      <h3 className="mt-2 font-display text-lg font-bold text-white tracking-tight">
+                        {data.repos.mainGame.name}
+                      </h3>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Active development repository with the latest character physics, locomotion lab, and rig.
+                      </p>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-2 gap-4 border-t border-white/[0.06] pt-3.5 sm:grid-cols-4">
+                    <div className="mt-5 grid grid-cols-2 gap-3.5 border-t border-white/[0.08] pt-4 sm:grid-cols-4 lg:grid-cols-2">
                       <div>
-                        <div className="font-display text-lg font-semibold text-white tabular-nums">
-                          {data.repos.ura.commitCount}
+                        <div className="font-display text-xl font-bold text-white tabular-nums">
+                          {data.repos.mainGame.commitCount}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">Commits</div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">Commits</div>
                       </div>
                       <div>
-                        <div className="font-display text-lg font-semibold text-white tabular-nums">
-                          {data.repos.ura.linesOfCode.toLocaleString('en-US')}
+                        <div className="font-display text-xl font-bold text-[#00F5A0] tabular-nums">
+                          {data.repos.mainGame.linesOfCode.toLocaleString('en-US')}
                         </div>
                         <div className="mt-0.5 font-mono text-[11px] tabular-nums">
                           <span className="text-[#00F5A0]">
-                            +{(data.repos.ura.linesAdded ?? 0).toLocaleString('en-US')}
+                            +{(data.repos.mainGame.linesAdded ?? 0).toLocaleString('en-US')}
                           </span>{' '}
                           <span className="text-[#FB7185]">
-                            -{(data.repos.ura.linesDeleted ?? 0).toLocaleString('en-US')}
+                            -{(data.repos.mainGame.linesDeleted ?? 0).toLocaleString('en-US')}
                           </span>
                         </div>
                       </div>
                       <div>
-                        <div className="font-display text-lg font-semibold text-white tabular-nums">
-                          {data.repos.ura.fileCount}
+                        <div className="font-display text-xl font-bold text-white tabular-nums">
+                          {data.repos.mainGame.fileCount}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">Files</div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">Source Files</div>
                       </div>
                       <div>
                         <div className="font-mono text-[11px] text-slate-300 tabular-nums leading-snug">
-                          {formatDate(data.repos.ura.createdAt)}
-                          <br />
-                          <span className="text-slate-500">
-                            {formatDate(data.repos.ura.pushedAt)}
-                          </span>
+                          {formatDate(data.repos.mainGame.pushedAt)}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">Window</div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">Latest Push</div>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex flex-col justify-between p-5 sm:p-6">
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
+                  {/* Card 2: gratest (Tracked Predecessor / Continuation Phase) */}
+                  <div className="minimal-panel flex flex-col justify-between rounded-[14px] p-5 sm:p-6 lg:col-span-1">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
-                          <span className="h-2 w-2 rounded-[2px] bg-[#00F5A0]" />
-                          <span>Active Continuation</span>
-                          <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
-                          <span className="font-mono text-slate-300">HEAD</span>
+                          <span className="h-2 w-2 rounded-[2px] bg-sky-400" />
+                          <span>Tracked Legacy</span>
+                          <span className="rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                            Predecessor
+                          </span>
                         </div>
-                        <h3 className="mt-1 font-display text-base font-bold text-white">
-                          {data.repos.gratest.name}
-                        </h3>
+                        <a
+                          href={data.repos.gratest.htmlUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-400 transition-colors hover:text-white shrink-0"
+                        >
+                          <span>GitHub</span>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
                       </div>
-                      <a
-                        href={data.repos.gratest.htmlUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-400 transition-colors hover:text-white shrink-0"
-                      >
-                        <span>GitHub</span>
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
+
+                      <h3 className="mt-2 font-display text-base font-bold text-white">
+                        {data.repos.gratest.name}
+                      </h3>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Previous continuation phase repository with movement, IK, and locomotion controller evolution.
+                      </p>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-2 gap-4 border-t border-white/[0.06] pt-3.5 sm:grid-cols-4">
+                    <div className="mt-5 grid grid-cols-2 gap-3.5 border-t border-white/[0.06] pt-4 sm:grid-cols-4 lg:grid-cols-2">
                       <div>
                         <div className="font-display text-lg font-semibold text-white tabular-nums">
                           {data.repos.gratest.commitCount}
@@ -342,13 +377,80 @@ export default function App() {
                         <div className="font-display text-lg font-semibold text-white tabular-nums">
                           {data.repos.gratest.fileCount}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">Files</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">Source Files</div>
                       </div>
                       <div>
                         <div className="font-mono text-[11px] text-slate-300 tabular-nums leading-snug">
                           {formatDate(data.repos.gratest.pushedAt)}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">Updated</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">Last Active</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 3: URA (Original Foundation) */}
+                  <div className="minimal-panel flex flex-col justify-between rounded-[14px] p-5 sm:p-6 lg:col-span-1">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
+                          <span className="h-2 w-2 rounded-[2px] bg-indigo-400" />
+                          <span>Tracked Legacy</span>
+                          <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
+                            Genesis
+                          </span>
+                        </div>
+                        <a
+                          href={data.repos.ura.htmlUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-400 transition-colors hover:text-white shrink-0"
+                        >
+                          <span>GitHub</span>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      </div>
+
+                      <h3 className="mt-2 font-display text-base font-bold text-white">
+                        {data.repos.ura.name}
+                      </h3>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Original rooftop access codebase establishing core physics, parkour, and world queries.
+                      </p>
+                    </div>
+
+                    <div className="mt-5 grid grid-cols-2 gap-3.5 border-t border-white/[0.06] pt-4 sm:grid-cols-4 lg:grid-cols-2">
+                      <div>
+                        <div className="font-display text-lg font-semibold text-white tabular-nums">
+                          {data.repos.ura.commitCount}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">Commits</div>
+                      </div>
+                      <div>
+                        <div className="font-display text-lg font-semibold text-white tabular-nums">
+                          {data.repos.ura.linesOfCode.toLocaleString('en-US')}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] tabular-nums">
+                          <span className="text-[#00F5A0]">
+                            +{(data.repos.ura.linesAdded ?? 0).toLocaleString('en-US')}
+                          </span>{' '}
+                          <span className="text-[#FB7185]">
+                            -{(data.repos.ura.linesDeleted ?? 0).toLocaleString('en-US')}
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-display text-lg font-semibold text-white tabular-nums">
+                          {data.repos.ura.fileCount}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">Source Files</div>
+                      </div>
+                      <div>
+                        <div className="font-mono text-[11px] text-slate-300 tabular-nums leading-snug">
+                          {formatDate(data.repos.ura.createdAt)}
+                          <br />
+                          <span className="text-slate-500">{formatDate(data.repos.ura.pushedAt)}</span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">Window</div>
                       </div>
                     </div>
                   </div>
@@ -368,9 +470,11 @@ export default function App() {
                 modules={activeView.modules.length > 0 ? activeView.modules : data.modules}
                 selectedModule={selectedModule}
                 onSelectModule={setSelectedModule}
-                uraCommitCount={data.repos.ura.commitCount}
+                mainGameCommitCount={data.repos.mainGame.commitCount}
                 gratestCommitCount={data.repos.gratest.commitCount}
+                uraCommitCount={data.repos.ura.commitCount}
               />
+
             </>
           )
         )}
