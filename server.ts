@@ -10,8 +10,8 @@ dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes default cache
-const MIN_REFRESH_INTERVAL_MS = 60 * 1000; // 60 seconds minimum cooldown between git syncs
+const CACHE_TTL_MS = 30 * 1000; // 30 seconds default cache for page loads
+const MIN_REFRESH_INTERVAL_MS = 3 * 1000; // 3 seconds cooldown for manual sync clicks
 
 let cachedPayload: TrackerApiResponse | null = null;
 let cachedAtMs = 0;

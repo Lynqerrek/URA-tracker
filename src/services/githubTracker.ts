@@ -5,8 +5,7 @@ import type {
 
 const CACHE_STORAGE_KEY = 'ura_cached_summary';
 const CACHE_TIMESTAMP_KEY = 'ura_cached_at';
-const CLIENT_CACHE_TTL_MS = 15 * 60 * 1000; // 15 mins cache in browser localStorage
-const MIN_CLIENT_SYNC_INTERVAL_MS = 10 * 1000; // 10s cooldown
+const MIN_CLIENT_SYNC_INTERVAL_MS = 2 * 1000; // 2s double-click guard
 
 let lastSuccessfulFetchAtMs = 0;
 let backendConfirmed = false;
@@ -74,10 +73,86 @@ async function fetchBackendSummary(apiUrl: string): Promise<BackendFetchResult> 
   }
 }
 
+function readLocalStorageSnapshot(): TrackerApiResponse | null {
+  try {
+    const storedJson = localStorage.getItem(CACHE_STORAGE_KEY);
+    if (storedJson) {
+      const parsed = JSON.parse(storedJson) as TrackerApiResponse;
+      if (parsed?.totals) {
+        return {
+          ...parsed,
+          fromCache: true,
+          rateLimited: false,
+          rateLimitInfo: API_FREE_INFO,
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function writeLocalStorageSnapshot(data: TrackerApiResponse): void {
+  try {
+    localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(data));
+    localStorage.setItem(CACHE_TIMESTAMP_KEY, String(Date.now()));
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Fast local hydration for instant initial paint while the backend fetches live git commits.
+ */
+export async function loadCachedSnapshot(): Promise<TrackerApiResponse | null> {
+  const cached = readLocalStorageSnapshot();
+  if (cached) return cached;
+
+  const staticSnapshot = await fetchJsonSafe<TrackerApiResponse>('./data/ura-summary.json');
+  if (staticSnapshot && staticSnapshot.totals) {
+    return {
+      ...staticSnapshot,
+      fromCache: true,
+      rateLimited: false,
+      rateLimitInfo: API_FREE_INFO,
+    };
+  }
+  return null;
+}
+
+/**
+ * Clears localStorage cache and reloads the bundled static JSON snapshot.
+ */
+export async function resetToBundledSnapshot(): Promise<TrackerApiResponse> {
+  try {
+    localStorage.removeItem(CACHE_STORAGE_KEY);
+    localStorage.removeItem(CACHE_TIMESTAMP_KEY);
+  } catch {
+    // ignore
+  }
+  const now = Date.now();
+  const staticSnapshot =
+    (await fetchJsonSafe<TrackerApiResponse>(`./data/ura-summary.json?_t=${now}`)) ??
+    (await fetchJsonSafe<TrackerApiResponse>('./data/ura-summary.json'));
+
+  if (!staticSnapshot || !staticSnapshot.totals) {
+    throw new Error('Could not load bundled repository snapshot');
+  }
+
+  writeLocalStorageSnapshot(staticSnapshot);
+  return {
+    ...staticSnapshot,
+    fromCache: true,
+    rateLimited: false,
+    rateLimitInfo: API_FREE_INFO,
+  };
+}
+
 /**
  * Loads tracker data 100% WITHOUT the restricted GitHub REST API (api.github.com).
  * - Backend uses native Git CLI (git clone/git fetch), which is NOT subject to the 60 req/hr REST limit.
- * - Frontend / Static uses the bundled static snapshot JSON.
+ * - Static hosting falls back to the bundled static snapshot JSON.
  * - ZERO calls to api.github.com are ever made.
  */
 export async function loadTrackerData(
@@ -86,54 +161,7 @@ export async function loadTrackerData(
 ): Promise<TrackerApiResponse> {
   const now = Date.now();
 
-  // 1. If not forcing a refresh, load from cache or local snapshot (0 GitHub REST calls)
-  if (!forceRefresh) {
-    if (currentData && currentData.totals) {
-      return {
-        ...currentData,
-        rateLimited: false,
-        rateLimitInfo: API_FREE_INFO,
-      };
-    }
-
-    // Check localStorage cache
-    try {
-      const storedJson = localStorage.getItem(CACHE_STORAGE_KEY);
-      const storedAt = Number(localStorage.getItem(CACHE_TIMESTAMP_KEY) ?? 0);
-      if (storedJson && now - storedAt < CLIENT_CACHE_TTL_MS) {
-        const parsed = JSON.parse(storedJson) as TrackerApiResponse;
-        if (parsed?.totals) {
-          return {
-            ...parsed,
-            fromCache: true,
-            rateLimited: false,
-            rateLimitInfo: API_FREE_INFO,
-          };
-        }
-      }
-    } catch {
-      // ignore
-    }
-
-    // Load bundled static snapshot
-    const staticSnapshot = await fetchJsonSafe<TrackerApiResponse>('./data/ura-summary.json');
-    if (staticSnapshot && staticSnapshot.totals) {
-      try {
-        localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(staticSnapshot));
-        localStorage.setItem(CACHE_TIMESTAMP_KEY, String(now));
-      } catch {
-        // ignore
-      }
-      return {
-        ...staticSnapshot,
-        fromCache: true,
-        rateLimited: false,
-        rateLimitInfo: API_FREE_INFO,
-      };
-    }
-  }
-
-  // 2. Cooldown check: prevent rapid-fire clicking "Sync"
+  // 1. Short double-click guard for rapid repeated manual syncs
   if (forceRefresh && now - lastSuccessfulFetchAtMs < MIN_CLIENT_SYNC_INTERVAL_MS && currentData) {
     return {
       ...currentData,
@@ -143,20 +171,15 @@ export async function loadTrackerData(
     };
   }
 
-  // 3. Try server backend endpoint if present (uses native Git clone/fetch, NOT REST API)
+  // 2. Always query backend endpoint first (uses native Git clone/fetch, 0 REST API calls)
   const apiUrl = forceRefresh
-    ? './api/github/ura-summary?refresh=1'
-    : './api/github/ura-summary';
+    ? `./api/github/ura-summary?refresh=1&_t=${now}`
+    : `./api/github/ura-summary?_t=${now}`;
 
   const backendResult = await fetchBackendSummary(apiUrl);
   if (backendResult.status === 'ok') {
-    lastSuccessfulFetchAtMs = now;
-    try {
-      localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(backendResult.data));
-      localStorage.setItem(CACHE_TIMESTAMP_KEY, String(now));
-    } catch {
-      // ignore
-    }
+    lastSuccessfulFetchAtMs = Date.now();
+    writeLocalStorageSnapshot(backendResult.data);
     return {
       ...backendResult.data,
       rateLimited: false,
@@ -164,28 +187,23 @@ export async function loadTrackerData(
     };
   }
 
-  // 4. Static GitHub Pages / Offline environment: reload static JSON snapshot with cache buster
+  // 3. Static hosting / offline fallback: load bundled JSON snapshot or cached data
   const freshSnapshot =
     (await fetchJsonSafe<TrackerApiResponse>(`./data/ura-summary.json?_t=${now}`)) ??
     (await fetchJsonSafe<TrackerApiResponse>('./data/ura-summary.json')) ??
+    readLocalStorageSnapshot() ??
     currentData;
 
   if (!freshSnapshot) {
     throw new Error('Could not load repository snapshot data');
   }
 
-  lastSuccessfulFetchAtMs = now;
-  try {
-    localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(freshSnapshot));
-    localStorage.setItem(CACHE_TIMESTAMP_KEY, String(now));
-  } catch {
-    // ignore
-  }
+  lastSuccessfulFetchAtMs = Date.now();
+  writeLocalStorageSnapshot(freshSnapshot);
 
   return {
     ...freshSnapshot,
-    fetchedAt: new Date().toISOString(),
-    fromCache: false,
+    fromCache: backendResult.status !== 'no-backend',
     rateLimited: false,
     rateLimitInfo: API_FREE_INFO,
   };

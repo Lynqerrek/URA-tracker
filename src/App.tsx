@@ -4,7 +4,11 @@ import { CommitLedger } from './components/CommitLedger';
 import { ContributionHeatmap } from './components/ContributionHeatmap';
 import { PortwatchProgressBar } from './components/PortwatchProgressBar';
 import { TopBar } from './components/TopBar';
-import { loadTrackerData } from './services/githubTracker';
+import {
+  loadCachedSnapshot,
+  loadTrackerData,
+  resetToBundledSnapshot,
+} from './services/githubTracker';
 import type { ModuleGroup, TrackerApiResponse } from './types/tracker';
 
 const AUTO_SYNC_STORAGE_KEY = 'ura_auto_sync';
@@ -72,9 +76,25 @@ export default function App() {
     return run;
   }, []);
 
-  // On mount: load cached snapshot safely with ZERO GitHub API requests
+  // On mount: hydrate fast from local snapshot if available, then immediately sync live stats via backend Git engine
   useEffect(() => {
-    void fetchSummary(false);
+    let cancelled = false;
+    (async () => {
+      if (!dataRef.current) {
+        const snapshot = await loadCachedSnapshot();
+        if (!cancelled && snapshot && !dataRef.current) {
+          dataRef.current = snapshot;
+          setData(snapshot);
+          setLoading(false);
+        }
+      }
+      if (!cancelled) {
+        void fetchSummary(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [fetchSummary]);
 
   // Optional calm background sync: only runs if user explicitly toggled it ON
@@ -103,7 +123,7 @@ export default function App() {
   const handleResetSnapshot = useCallback(async () => {
     try {
       setLoading(true);
-      const payload = await loadTrackerData(false, null);
+      const payload = await resetToBundledSnapshot();
       dataRef.current = payload;
       setData(payload);
     } finally {
